@@ -57,6 +57,13 @@ comiclife-toolkit/
 ├── LICENSE
 ├── .gitignore
 ├── deploy.py                 # install skills into the live skills dir + tag a release
+├── tests/
+│   ├── make_fixture.py           # builds a valid CL3 file from the blank template
+│   ├── test_roundtrip.py         # round-trip test: python tests/test_roundtrip.py
+│   ├── README.md
+│   └── fixtures/
+│       ├── template.comiclife    # real blank CL3 scaffold the fixture is built on
+│       └── sample.comiclife      # generated: a valid two-page file that opens in Comic Life
 └── skills/
     └── comiclife-text/
         ├── SKILL.md
@@ -84,7 +91,13 @@ You can test the scripts at any time without deploying by running them straight 
 
 ## Testing
 
-The scripts are exercised against real `.comiclife` files. A small synthetic fixture can live under `tests/` for a portable, self-contained round-trip test; your own comics stay out of the repo.
+A self-contained round-trip test builds a **genuinely valid** plasq Comic Life 3 file (from a real blank template, with real element structure and object IDs) and runs the real `extract`/`apply`/`diff` commands against it — no real comic required. The generated `tests/fixtures/sample.comiclife` opens in Comic Life itself.
+
+```bash
+python tests/test_roundtrip.py
+```
+
+See [tests/README.md](tests/README.md) for what it covers. Your own working comics stay out of the repo.
 
 ## License
 

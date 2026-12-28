@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Round-trip test for comiclife_text.py against a synthetic .comiclife file.
+
+Generates a fixture from tests/make_fixture.py (a genuinely valid plasq Comic
+Life 3 document, built on a real blank template), then runs the real tool's
+extract/apply/diff subcommands as subprocesses and asserts the expected IDs,
+text, reading order and byte-for-byte preservation of non-text members. No
+real comic is required.
+
+Usage:  python test_roundtrip.py
+Exits 0 on success, 1 on any failure.
+"""
+
+import io
+import json
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TOOL = HERE.parent / "skills" / "comiclife-text" / "comiclife_text.py"
+PY = sys.executable or "python"
+
+failures = []
+
+
+def check(cond, msg):
+    print(("  ok   " if cond else "  FAIL ") + msg)
+    if not cond:
+        failures.append(msg)
+
+
+def run(args):
+    r = subprocess.run([PY, str(TOOL)] + args, capture_output=True, text=True)
+    return r.returncode, r.stdout, r.stderr
+
+
+def non_index_members(path):
+    raw = Path(path).read_bytes()
+    tf = tarfile.open(fileobj=io.BytesIO(raw[8:]), mode="r:")
+    d = {}
+    for info in tf:
+        if info.isreg() and info.name != "index.xml.gz":
+            d[info.name] = tf.extractfile(info).read()
+    tf.close()
+    return d
+
+
+def main():
+    print("tool: %s\n" % TOOL)
+    if not TOOL.is_file():
+        print("FAIL: tool not found at %s" % TOOL)
+        return 1
+
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+        orig = tdp / "original.comiclife"
+        edited = tdp / "edited.comiclife"
+
+        # 1. generate the fixture
+        g = subprocess.run([PY, str(HERE / "make_fixture.py"), str(orig)],
+                           capture_output=True, text=True)
+        if g.returncode != 0 or not orig.is_file():
+            print("FAIL: could not generate fixture:\n%s%s" % (g.stdout, g.stderr))
+            return 1
+
+        # 2. extract the original
+        code, out, err = run(["extract", str(orig)])
+        check(code == 0, "extract exits 0")
+        for needle in ["P1-C1", "P1-B1", "P1-L1", "P2-B1", "P2-L1", "P2-C1",
+                       "Hello world.", "Chapter One.", "Not if you are here.",
+                       "(empty)"]:
+            check(needle in out, "extract shows %r" % needle)
+        check("# Pages:    2" in out, "extract reports 2 pages")
+        if "P1-C1" in out and "P1-B1" in out:
+            check(out.index("P1-C1") < out.index("P1-B1"),
+                  "page 1 reading order: top-left caption before top-right balloon")
+
+        # 3. apply edits (replace, append, remove, fill-empty, no-change)
+        #    (P1-L1 starts as an empty plain-string lettering -> fill-empty path)
+        edits = [
+            {"id": "P1-B1", "lines": ["Hello, world.", "Second line!", "And a third!"]},
+            {"id": "P1-C1", "text": "Chapter One"},
+            {"id": "P1-L1", "lines": ["[a door creaks]"]},
+            {"id": "P2-C1", "lines": ["The End."]},
+            {"id": "P2-B1", "text": "Not if you are here."},
+        ]
+        edits_path = tdp / "edits.json"
+        edits_path.write_text(json.dumps(edits), encoding="utf-8")
+        code, out, err = run(["apply", str(orig), str(edits_path), "-o", str(edited)])
+        check(code == 0, "apply exits 0")
+        check("verification OK" in err, "apply self-verification passed")
+        check(edited.is_file(), "edited file written")
+
+        # 4. extract the edited file -> expect the new text
+        code, out, err = run(["extract", str(edited)])
+        check(code == 0, "extract(edited) exits 0")
+        for needle in ["Hello, world.", "And a third!", "Chapter One\n",
+                       "[a door creaks]", "The End."]:
+            check(needle in out, "edited extract shows %r" % needle)
+        check("(empty)" in out,
+              "edited extract still shows the untouched empty lettering (P2-L1)")
+        check("[fin]" not in out, "removed run [fin] is gone")
+
+        # 5. diff the two versions
+        code, out, err = run(["diff", str(orig), str(edited)])
+        check(code == 1, "diff reports differences (exit 1)")
+        for needle in ["P1-B1", "P1-C1", "P1-L1", "P2-C1"]:
+            check(needle in out, "diff shows changed %s" % needle)
+        check("P2-L1" not in out, "diff omits unchanged P2-L1")
+        check("P2-B1" not in out, "diff omits unchanged P2-B1")
+        check("element(s) differ" in out, "diff prints a change count")
+
+        code, out, err = run(["diff", str(edited), str(edited)])
+        check(code == 0, "diff(edited, edited) exits 0")
+        check("no text differences" in out, "diff(edited, edited) shows no differences")
+
+        # 6. non-text tar members preserved byte-for-byte
+        check(non_index_members(orig) == non_index_members(edited),
+              "non-text tar members are byte-identical after repack")
+
+    print()
+    if failures:
+        print("FAILED: %d check(s) failed" % len(failures))
+        return 1
+    print("ALL CHECKS PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
