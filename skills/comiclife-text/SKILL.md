@@ -84,15 +84,17 @@ A JSON array (or `{"edits": [...]}`, or a single object) of:
 `.comiclife` = 8-byte ASCII header (`fLmC0011`) + POSIX PAX tar. The document
 model is the gzip-compressed `index.xml.gz` member (`cl:Comic` → `cl:pages` →
 `cl:Page`; text lives in `pq:tspan` runs — one per line — whose text is the
-tail of the run's `pq:property-map`). Only `index.xml.gz` is rewritten; all
-other members (panel art, thumbnails, plists) are copied byte-for-byte.
+tail of the run's `pq:property-map`). Only `index.xml.gz` is rewritten;
+every other member (panel art, thumbnails, plists) is carried through with
+its data and tar metadata intact (the archive itself is re-serialized).
 
 ## Caveats
 
 - Repacking rewrites CDATA sections as XML entities — harmless.
-- Repacked archives are plain ustar entries (the original has PAX
-  `hdrcharset` headers that GNU tar warns about); both load fine in
-  Comic Life.
+- The archive is re-serialized: member data and tar metadata are
+  preserved, but entry headers are re-emitted by Python's tarfile
+  (the original may carry PAX `hdrcharset` headers that GNU tar warns
+  about). Repacked files load fine in Comic Life.
 - Longer text may overflow a balloon — resize the balloon in Comic Life.
 - The tool edits text only. Adding/removing balloons, moving elements, or
   changing styles must be done in Comic Life (new elements need fresh

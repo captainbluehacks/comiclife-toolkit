@@ -4,7 +4,8 @@
 Generates a fixture from tests/make_fixture.py (a genuinely valid plasq Comic
 Life 3 document, built on a real blank template), then runs the real tool's
 extract/apply/diff subcommands as subprocesses and asserts the expected IDs,
-text, reading order and byte-for-byte preservation of non-text members. No
+text, reading order, JSON output, clean errors on malformed input, and
+byte-for-byte preservation of non-text members (data and tar metadata). No
 real comic is required.
 
 Usage:  python test_roundtrip.py
@@ -48,6 +49,21 @@ def non_index_members(path):
     return d
 
 
+def non_index_tinfos(path):
+    """TarInfo metadata of every non-index member (incl. pax_headers)."""
+    raw = Path(path).read_bytes()
+    tf = tarfile.open(fileobj=io.BytesIO(raw[8:]), mode="r:")
+    fields = ("type", "mode", "uid", "gid", "mtime", "size",
+              "uname", "gname", "linkname", "pax_headers",
+              "devmajor", "devminor", "rdevmajor", "rdevminor")
+    d = {}
+    for info in tf:
+        if info.name != "index.xml.gz":
+            d[info.name] = {k: getattr(info, k, None) for k in fields}
+    tf.close()
+    return d
+
+
 def main():
     print("tool: %s\n" % TOOL)
     if not TOOL.is_file():
@@ -70,13 +86,55 @@ def main():
         code, out, err = run(["extract", str(orig)])
         check(code == 0, "extract exits 0")
         for needle in ["P1-C1", "P1-B1", "P1-L1", "P2-B1", "P2-L1", "P2-C1",
-                       "Hello world.", "Chapter One.", "Not if you are here.",
-                       "(empty)"]:
+                       "Hello world.", "Second line.", "Chapter One.",
+                       "Not if you are here.", "[fin]", "(empty)"]:
             check(needle in out, "extract shows %r" % needle)
         check("# Pages:    2" in out, "extract reports 2 pages")
+        check("Hello world.\n    Second line." in out,
+              "two-line balloon has two separate runs")
+        check("The end.\n    [fin]" in out,
+              "two-line caption has two separate runs")
         if "P1-C1" in out and "P1-B1" in out:
             check(out.index("P1-C1") < out.index("P1-B1"),
                   "page 1 reading order: top-left caption before top-right balloon")
+        committed = HERE / "fixtures" / "sample.comiclife"
+        check(committed.is_file(),
+              "committed fixture exists at tests/fixtures/sample.comiclife")
+        if committed.is_file():
+            check(orig.read_bytes() == committed.read_bytes(),
+                  "fresh fixture is byte-identical to the committed fixture")
+
+        # 2b. extract --json
+        jpath = tdp / "out.json"
+        code, out, err = run(["extract", str(orig), "--json", str(jpath)])
+        check(code == 0, "extract --json exits 0")
+        if jpath.is_file():
+            payload = json.loads(jpath.read_text(encoding="utf-8"))
+            check(payload.get("pages") == 2, "json reports 2 pages")
+            check(payload.get("elements", {}).get("P1-B1")
+                  == ["Hello world.", "Second line."],
+                  "json P1-B1 carries both runs")
+            check(payload.get("elements", {}).get("P2-C1")
+                  == ["The end.", "[fin]"],
+                  "json P2-C1 carries both runs")
+
+        # 2c. malformed inputs give clean errors (no traceback)
+        bad = tdp / "bad.comiclife"
+        bad.write_bytes(b"fLmC0011" + b"\x00" * 64)
+        code, out, err = run(["extract", str(bad)])
+        check(code == 2 and "error:" in err and "Traceback" not in err,
+              "truncated tar gives a clean error (no traceback)")
+        badxml_buf = io.BytesIO()
+        with tarfile.open(fileobj=badxml_buf, mode="w",
+                          format=tarfile.PAX_FORMAT) as tf:
+            info = tarfile.TarInfo("index.xml.gz")
+            info.size = len(b"not xml")
+            tf.addfile(info, io.BytesIO(b"not xml"))
+        badxml = tdp / "badxml.comiclife"
+        badxml.write_bytes(b"fLmC0011" + badxml_buf.getvalue())
+        code, out, err = run(["extract", str(badxml)])
+        check(code == 2 and "error:" in err and "Traceback" not in err,
+              "non-gzip/non-XML index gives a clean error (no traceback)")
 
         # 3. apply edits (replace, append, remove, fill-empty, no-change)
         #    (P1-L1 starts as an empty plain-string lettering -> fill-empty path)
@@ -120,6 +178,41 @@ def main():
         # 6. non-text tar members preserved byte-for-byte
         check(non_index_members(orig) == non_index_members(edited),
               "non-text tar members are byte-identical after repack")
+        check(non_index_tinfos(orig) == non_index_tinfos(edited),
+              "non-text tar member metadata (incl. pax_headers) preserved")
+
+        # 6b. a failed self-verification reports FAILED and exits 1 (no crash)
+        import contextlib
+        sys.path.insert(0, str(TOOL.parent))
+        import comiclife_text as ctl
+        real_read = ctl.read_comiclife
+        edited2 = tdp / "edited2.comiclife"
+
+        def poisoned_read(path):
+            header, members = real_read(path)
+            if Path(path) == edited2:
+                for info, data in members:
+                    if info.name != "index.xml.gz" and info.isreg():
+                        info.mtime += 1  # force a metadata mismatch
+                        break
+            return header, members
+
+        ctl.read_comiclife = poisoned_read
+        try:
+            errbuf = io.StringIO()
+            with contextlib.redirect_stderr(errbuf):
+                code = ctl.cmd_apply(
+                    type("A", (), {"file": str(orig),
+                                   "edits": str(edits_path),
+                                   "o": str(edited2)})())
+        finally:
+            ctl.read_comiclife = real_read
+        errout = errbuf.getvalue()
+        check(code == 1, "failed self-verification exits 1")
+        check("verification FAILED" in errout,
+              "failed self-verification prints the FAILED status line")
+        check("%d format" not in errout and "Traceback" not in errout,
+              "failed self-verification does not crash on the status line")
 
     print()
     if failures:
