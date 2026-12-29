@@ -181,6 +181,39 @@ def main():
         check(non_index_tinfos(orig) == non_index_tinfos(edited),
               "non-text tar member metadata (incl. pax_headers) preserved")
 
+        # 6b. a failed self-verification reports FAILED and exits 1 (no crash)
+        import contextlib
+        sys.path.insert(0, str(TOOL.parent))
+        import comiclife_text as ctl
+        real_read = ctl.read_comiclife
+        edited2 = tdp / "edited2.comiclife"
+
+        def poisoned_read(path):
+            header, members = real_read(path)
+            if Path(path) == edited2:
+                for info, data in members:
+                    if info.name != "index.xml.gz" and info.isreg():
+                        info.mtime += 1  # force a metadata mismatch
+                        break
+            return header, members
+
+        ctl.read_comiclife = poisoned_read
+        try:
+            errbuf = io.StringIO()
+            with contextlib.redirect_stderr(errbuf):
+                code = ctl.cmd_apply(
+                    type("A", (), {"file": str(orig),
+                                   "edits": str(edits_path),
+                                   "o": str(edited2)})())
+        finally:
+            ctl.read_comiclife = real_read
+        errout = errbuf.getvalue()
+        check(code == 1, "failed self-verification exits 1")
+        check("verification FAILED" in errout,
+              "failed self-verification prints the FAILED status line")
+        check("%d format" not in errout and "Traceback" not in errout,
+              "failed self-verification does not crash on the status line")
+
     print()
     if failures:
         print("FAILED: %d check(s) failed" % len(failures))

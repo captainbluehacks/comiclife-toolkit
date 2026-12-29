@@ -431,7 +431,7 @@ def cmd_apply(args):
                                  % (tid, new))
                 ok = False
     status = "OK" if ok else "FAILED"
-    sys.stderr.write("verification %s: %d/%d edits confirmed in output\n"
+    sys.stderr.write("verification %s: %s/%d edits confirmed in output\n"
                      % (status, len(changed) if ok else "?", len(changed)))
     for tid, old, new in changed:
         marker = "" if old != new else "  (no change)"

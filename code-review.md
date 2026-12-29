@@ -87,7 +87,7 @@ metadata incl. pax_headers, broadened exception handling + get_pages guard,
 tag created after a successful mirror, directory guard in mirror, Counter for
 duplicate IDs, next_tag honours --bump on first release, dead JSONDecodeError
 handler removed; mirror also skips __pycache__/*.pyc). All test gaps closed in
-tests/test_roundtrip.py (48 checks, all passing; real-file smoke test on
+tests/test_roundtrip.py (51 checks, all passing; real-file smoke test on
 SilverRose confirms metadata preservation).
 
 Follow-up (PR #1 review, 2026-12-29): deploy.py's directory guard moved
@@ -97,3 +97,10 @@ src-relative path parts; apply's self-verification compares full TarInfo
 metadata (tarinfo_meta); committed-fixture check fails loudly when the
 fixture is missing; non_index_tinfos includes devmajor/devminor/
 rdevmajor/rdevminor.
+
+Follow-up 2 (PR #1 re-review, 2026-12-29): cmd_apply's final status line
+used %d for a slot that can hold "?" when verification fails, raising
+TypeError (swallowed as "error: %d format: ..." + exit 2) instead of
+printing "verification FAILED" + exit 1; numerator now formatted with %s.
+Regression test forces a metadata mismatch in the re-read and asserts the
+FAILED path exits 1 without crashing (51 checks).
