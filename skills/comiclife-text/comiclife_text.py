@@ -241,6 +241,14 @@ def apply_edits(root, edits):
 # Repacking
 # ---------------------------------------------------------------------------
 
+def tarinfo_meta(info):
+    """Compactable tuple of TarInfo metadata (everything except name)."""
+    fields = ("type", "mode", "uid", "gid", "mtime", "size",
+              "uname", "gname", "linkname", "pax_headers",
+              "devmajor", "devminor", "rdevmajor", "rdevminor")
+    return tuple(getattr(info, f, None) for f in fields)
+
+
 def repack(header, members, new_index_xml):
     """Build new .comiclife bytes with only index.xml.gz replaced.
 
@@ -404,8 +412,9 @@ def cmd_apply(args):
         for (i1, d1), (i2, d2) in zip(members, m2):
             if i1.name == INDEX_MEMBER:
                 continue
-            if i1.type != i2.type or d1 != d2:
-                sys.stderr.write("verification FAILED: member %s changed\n" % i1.name)
+            if d1 != d2 or tarinfo_meta(i1) != tarinfo_meta(i2):
+                sys.stderr.write("verification FAILED: member %s changed "
+                                 "(data or metadata)\n" % i1.name)
                 ok = False
     new_root = parse_index(get_index_bytes(h2, m2))
     new_items = {it["id"]: it for it in collect_text(new_root)}

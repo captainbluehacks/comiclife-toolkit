@@ -54,11 +54,12 @@ def non_index_tinfos(path):
     raw = Path(path).read_bytes()
     tf = tarfile.open(fileobj=io.BytesIO(raw[8:]), mode="r:")
     fields = ("type", "mode", "uid", "gid", "mtime", "size",
-              "uname", "gname", "linkname", "pax_headers")
+              "uname", "gname", "linkname", "pax_headers",
+              "devmajor", "devminor", "rdevmajor", "rdevminor")
     d = {}
     for info in tf:
         if info.name != "index.xml.gz":
-            d[info.name] = {k: getattr(info, k) for k in fields}
+            d[info.name] = {k: getattr(info, k, None) for k in fields}
     tf.close()
     return d
 
@@ -97,6 +98,8 @@ def main():
             check(out.index("P1-C1") < out.index("P1-B1"),
                   "page 1 reading order: top-left caption before top-right balloon")
         committed = HERE / "fixtures" / "sample.comiclife"
+        check(committed.is_file(),
+              "committed fixture exists at tests/fixtures/sample.comiclife")
         if committed.is_file():
             check(orig.read_bytes() == committed.read_bytes(),
                   "fresh fixture is byte-identical to the committed fixture")

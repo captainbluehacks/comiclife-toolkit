@@ -87,5 +87,13 @@ metadata incl. pax_headers, broadened exception handling + get_pages guard,
 tag created after a successful mirror, directory guard in mirror, Counter for
 duplicate IDs, next_tag honours --bump on first release, dead JSONDecodeError
 handler removed; mirror also skips __pycache__/*.pyc). All test gaps closed in
-tests/test_roundtrip.py (46 checks, all passing; real-file smoke test on
+tests/test_roundtrip.py (48 checks, all passing; real-file smoke test on
 SilverRose confirms metadata preservation).
+
+Follow-up (PR #1 review, 2026-12-29): deploy.py's directory guard moved
+before the deletion loop (it previously ran after, deleting files inside a
+stray directory before exiting); __pycache__ filter now tests
+src-relative path parts; apply's self-verification compares full TarInfo
+metadata (tarinfo_meta); committed-fixture check fails loudly when the
+fixture is missing; non_index_tinfos includes devmajor/devminor/
+rdevmajor/rdevminor.

@@ -88,9 +88,18 @@ def mirror(src: Path, dest: Path, dry_run: bool):
     src_files = {f.relative_to(src).as_posix(): f
                  for f in src.rglob("*")
                  if f.is_file()
-                 and "__pycache__" not in f.parts
+                 and "__pycache__" not in f.relative_to(src).parts
                  and not f.name.endswith(".pyc")}
     actions = {"created": [], "updated": [], "unchanged": [], "deleted": []}
+
+    # Validate destination paths before anything is deleted or modified: a
+    # directory sitting at a destination file path is a fatal conflict.
+    if dest.exists():
+        for rel in src_files:
+            dfile = dest / rel
+            if dfile.is_dir():
+                sys.exit("error: %s exists and is a directory; remove it or "
+                         "use a different --skills-dir" % dfile)
 
     if dest.exists():
         for f in dest.rglob("*"):
@@ -103,9 +112,6 @@ def mirror(src: Path, dest: Path, dry_run: bool):
 
     for rel, sfile in sorted(src_files.items()):
         dfile = dest / rel
-        if dfile.is_dir():
-            sys.exit("error: %s exists and is a directory; remove it or use a "
-                     "different --skills-dir" % dfile)
         if not dfile.exists():
             actions["created"].append(rel)
             if not dry_run:
