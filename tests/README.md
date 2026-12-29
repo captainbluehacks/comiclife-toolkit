@@ -24,6 +24,13 @@ Requires Python 3.8+ (standard library only). Exits 0 on success, 1 on failure.
 - Unchanged elements (including an untouched lettering) being omitted from `diff`.
 - The `apply` self-verification (member order, byte-identical non-text members, confirmed edits).
 - `diff` between versions (changed vs unchanged elements).
+- `extract --json` output structure (page count, per-ID run lists).
+- Clean `error:` output (no traceback) for malformed input: truncated tar and a
+  non-gzip `index.xml.gz`.
+- Preservation of non-text member **metadata** (mode/uid/mtime/`pax_headers`),
+  not just data.
+- A regression check that the committed `fixtures/sample.comiclife` is
+  byte-identical to a fresh generation.
 
 ## Fixture
 

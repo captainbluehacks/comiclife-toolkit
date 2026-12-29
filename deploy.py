@@ -57,7 +57,8 @@ def next_tag(bump):
         if m:
             semvers.append((int(m["major"]), int(m["minor"]), int(m["patch"])))
     if not semvers:
-        return "v0.1.0"
+        # First release: v0.1.0 (or v1.0.0 when explicitly asking for a major).
+        return "v1.0.0" if bump == "major" else "v0.1.0"
     major, minor, patch = max(semvers)
     if bump == "major":
         return "v%d.0.0" % (major + 1)
@@ -85,7 +86,10 @@ def mirror(src: Path, dest: Path, dry_run: bool):
     """Mirror src into dest: add/update changed files, delete files no longer
     present, remove empty directories. Returns a dict of actions by category."""
     src_files = {f.relative_to(src).as_posix(): f
-                 for f in src.rglob("*") if f.is_file()}
+                 for f in src.rglob("*")
+                 if f.is_file()
+                 and "__pycache__" not in f.parts
+                 and not f.name.endswith(".pyc")}
     actions = {"created": [], "updated": [], "unchanged": [], "deleted": []}
 
     if dest.exists():
@@ -99,6 +103,9 @@ def mirror(src: Path, dest: Path, dry_run: bool):
 
     for rel, sfile in sorted(src_files.items()):
         dfile = dest / rel
+        if dfile.is_dir():
+            sys.exit("error: %s exists and is a directory; remove it or use a "
+                     "different --skills-dir" % dfile)
         if not dfile.exists():
             actions["created"].append(rel)
             if not dry_run:
@@ -157,10 +164,6 @@ def main():
         if tag in all_tags():
             sys.exit("error: tag '%s' already exists. Use --tag to choose a different name." % tag)
         sha = git("rev-parse", "HEAD").stdout.strip()
-        if not args.dry_run:
-            r = git("tag", tag)
-            if r.returncode != 0:
-                sys.exit("error creating tag '%s': %s" % (tag, r.stderr.strip()))
 
     # -- mirror ---------------------------------------------------------------
     print("Deploying skills -> %s" % install_dir)
@@ -189,6 +192,11 @@ def main():
     print("%s: %d created, %d updated, %d deleted, %d unchanged" % (
         verb, totals["created"], totals["updated"], totals["deleted"], totals["unchanged"]))
     if tag and not args.dry_run:
+        # Tag only after a successful mirror, so a release tag never points at
+        # skills that were not actually installed.
+        r = git("tag", tag)
+        if r.returncode != 0:
+            sys.exit("error creating tag '%s': %s" % (tag, r.stderr.strip()))
         print("Created release tag: %s  (push it with: git push && git push --tags)" % tag)
 
 

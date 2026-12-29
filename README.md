@@ -14,7 +14,9 @@ A `.comiclife` file is an 8-byte header plus a tar archive; the document model l
 
 Element IDs are stable within a version: `P<page>-<K><n>` — page in document order, kind `B`alloon / `C`aption / `L`ettering, index in reading order. `P5-B4` is the 4th balloon on page 5.
 
-Only `index.xml.gz` is rewritten; all other members (panel art, thumbnails, plists) are copied byte-for-byte.
+Only `index.xml.gz` is rewritten; every other member (panel art, thumbnails,
+plists) is carried through with its data and tar metadata intact (the archive
+itself is re-serialized).
 
 ## Skills
 

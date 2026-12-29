@@ -25,6 +25,7 @@ import os
 import sys
 import tarfile
 import xml.etree.ElementTree as ET
+from collections import Counter
 
 CL = "{http://plasq.com/namespaces/cl}"
 PQ = "{http://plasq.com/namespaces/pq}"
@@ -131,6 +132,15 @@ def gather_text_elements(children):
     return out
 
 
+def get_pages(root):
+    """Return the cl:Page elements in document order."""
+    pages_el = root.find(CL + "pages")
+    if pages_el is None:
+        raise ValueError("no cl:pages element in index.xml")
+    arr = pages_el.find(PQ + "array")
+    return list(arr) if arr is not None else []
+
+
 def collect_text(root):
     """Walk cl:pages (NOT templatePages) and return a list of dicts, in
     page order then reading order (frame y, then x; ties keep document order).
@@ -138,11 +148,7 @@ def collect_text(root):
     Each item: {"id", "page", "kind" (B/C/L), "element", "lines"}.
     """
     items = []
-    pages_el = root.find(CL + "pages")
-    if pages_el is None:
-        raise ValueError("no cl:pages element in index.xml")
-    arr = pages_el.find(PQ + "array")
-    pages = list(arr) if arr is not None else []
+    pages = get_pages(root)
     for pageno, page in enumerate(pages, 1):
         found = []
         els_el = page.find(CL + "elements")
@@ -236,20 +242,17 @@ def apply_edits(root, edits):
 # ---------------------------------------------------------------------------
 
 def repack(header, members, new_index_xml):
-    """Build new .comiclife bytes with only index.xml.gz replaced."""
+    """Build new .comiclife bytes with only index.xml.gz replaced.
+
+    Each member's TarInfo metadata (mode, uid/gid, mtime, uname/gname,
+    pax_headers, ...) is carried over unchanged; only the index member's
+    data is replaced.  The archive itself is re-serialized.
+    """
     index_gz = gzip.compress(new_index_xml, compresslevel=9, mtime=0)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tf:
         for info, data in members:
-            ti = tarfile.TarInfo(info.name)
-            ti.type = info.type
-            ti.mode = info.mode
-            ti.uid = info.uid
-            ti.gid = info.gid
-            ti.mtime = info.mtime
-            ti.linkname = info.linkname
-            ti.uname = info.uname
-            ti.gname = info.gname
+            ti = copy.deepcopy(info)
             if info.isreg():
                 if info.name == INDEX_MEMBER:
                     data = index_gz
@@ -269,7 +272,7 @@ def cmd_extract(args):
     header, members = read_comiclife(args.file)
     root = parse_index(get_index_bytes(header, members))
     items = collect_text(root)
-    n_pages = len(root.find(CL + "pages").find(PQ + "array"))
+    n_pages = len(get_pages(root))
     counts = {}
     for it in items:
         counts[it["kind"]] = counts.get(it["kind"], 0) + 1
@@ -367,10 +370,11 @@ def cmd_apply(args):
                    if orig_items[tid]["page"] == page]
             sys.stderr.write("  page %d: %s\n" % (page, ", ".join(ids)))
         return 2
-    dupes = {e["id"] for e in edits if sum(1 for x in edits if x["id"] == e["id"]) > 1}
+    id_counts = Counter(e["id"] for e in edits)
+    dupes = sorted(tid for tid, n in id_counts.items() if n > 1)
     if dupes:
         sys.stderr.write("error: duplicate ID(s) in edits: %s\n"
-                         % ", ".join(sorted(dupes)))
+                         % ", ".join(dupes))
         return 2
 
     changed = apply_edits(root, edits)
@@ -494,11 +498,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         return args.func(args)
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, EOFError,
+            tarfile.TarError, ET.ParseError) as exc:
         sys.stderr.write("error: %s\n" % exc)
-        return 2
-    except json.JSONDecodeError as exc:
-        sys.stderr.write("error: bad JSON: %s\n" % exc)
         return 2
 
 
