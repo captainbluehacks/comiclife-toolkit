@@ -126,9 +126,9 @@ def main():
               "speech chain emitted left-to-right, not in document order")
         check("First thought.\n    Second thought." in p3,
               "wide chain staggered 20pt (beyond the 10pt tolerance, within"
-              " the size-relative band) still reads left-to-right")
+              " the slope band) still reads left-to-right")
         check("First step.\n    Second step.\n    Third step." in p3,
-              "tall chain with stagger beyond the size-relative band reads"
+              "tall chain with stagger beyond the slope band reads"
               " top-to-bottom")
         check("Co-linear bubble warnings" in out,
               "extract ends with a co-linear warning section")

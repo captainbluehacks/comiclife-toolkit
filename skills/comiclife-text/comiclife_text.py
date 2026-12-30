@@ -150,47 +150,39 @@ def _balloon_bubbles(el):
     return list(el.iter(CL + "Bubble"))
 
 
-# How much of a bubble's height a vertical offset may take up before the
-# bubbles stop counting as one reading row (relative part of the band).
-LINE_REL_TOL = 0.3
-
-
-def _line_band(row, ib):
-    """Effective vertical tolerance between an accumulated row and a new
-    bubble (see reading_order_bubbles): the larger of the absolute
-    tolerance and a fraction of the smaller bubble's height, so
-    level-looking rows stay together even when the absolute tolerance is
-    small."""
-    h = min(row["h"], ib[1])
-    return max(row["t"], LINE_REL_TOL * h)
+# Maximum slope (vertical offset / horizontal offset of the bubble centres)
+# for two bubbles to still count as one reading row -- i.e. how far the
+# line joining their centres may tilt from the horizontal.
+LINE_SLOPE_TOL = 0.13
 
 
 def reading_order_bubbles(bubbles, tol=DEFAULT_LINE_TOL):
     """Sort Bubble elements in comic reading order: rows top to bottom,
     left to right within a row.
 
-    Two bubbles share a row when the vertical offset between their centres
-    is within the effective band for the pair (see _line_band).  Ties keep
-    document order (stable)."""
-    info = []
-    for b in bubbles:
-        r = _frame_rect(b)
-        info.append((_center(b), r[3] if r else 0.0, tol))
+    A new bubble joins the current row when its vertical offset from the
+    row's reference centre is within the effective band for the pair: the
+    larger of the absolute tolerance and LINE_SLOPE_TOL times the horizontal
+    offset.  The slope part keeps level-looking rows together even when the
+    absolute tolerance is small, while clearly stepped rows stay separate.
+    Ties keep document order (stable)."""
     rows = []
-    for pos, ib in sorted(enumerate(info),
-                          key=lambda p: (p[1][0][1], p[1][0][0])):
-        (cx, cy), h, t = ib
-        if rows and abs(cy - rows[-1]["y"]) <= _line_band(rows[-1], ib):
+    for b in sorted(bubbles, key=lambda b: (_center(b)[1], _center(b)[0])):
+        cx, cy = _center(b)
+        if rows:
             row = rows[-1]
-            row["items"].append((pos, cx))
-            row["y"] = (row["y"] * (len(row["items"]) - 1) + cy) / len(row["items"])
-            row["h"] = min(row["h"], h)
-        else:
-            rows.append({"y": cy, "h": h, "t": t, "items": [(pos, cx)]})
+            dx = abs(cx - row["x"])
+            if abs(cy - row["y"]) <= max(tol, LINE_SLOPE_TOL * dx):
+                row["items"].append((cx, b))
+                n = len(row["items"])
+                row["x"] = (row["x"] * (n - 1) + cx) / n
+                row["y"] = (row["y"] * (n - 1) + cy) / n
+                continue
+        rows.append({"x": cx, "y": cy, "items": [(cx, b)]})
     ordered = []
     for row in rows:
-        row["items"].sort(key=lambda p: p[1])
-        ordered.extend(bubbles[pos] for pos, _ in row["items"])
+        row["items"].sort(key=lambda p: p[0])
+        ordered.extend(b for _, b in row["items"])
     return ordered
 
 

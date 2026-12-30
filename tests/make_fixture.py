@@ -338,17 +338,17 @@ def main(argv):
     add(a3, balloon_xml(oid(), p3, style, 10, 320, 110, 40,
                         ["Lower balloon."], oid))
     # A wide two-bubble chain staggered 20pt vertically: more than the
-    # default 10pt tolerance, but within the size-relative band (30% of the
-    # 100pt bubble height), so it is one reading row and still reads
+    # default 10pt tolerance, but within the slope band (13% of the 290pt
+    # horizontal offset = 37.7pt), so it is one reading row and still reads
     # left-to-right; the stagger earns a chain-stagger layout warning.
     add(a3, chain_balloon_xml(
         oid(), p3, style, oid,
         [(300, 440, 150, 100, ["Second thought."]),
          (10, 420, 150, 100, ["First thought."])]))
     # A tall three-bubble chain: the first two bubbles are staggered 20pt,
-    # beyond the size-relative band for 50pt bubbles (15pt), so they are
-    # separate rows and the chain reads top-to-bottom; the near co-linear
-    # pair earns a chain-collinear layout warning.
+    # beyond the slope band for their 110pt horizontal offset (14.3pt), so
+    # they are separate rows and the chain reads top-to-bottom; the near
+    # co-linear pair earns a chain-collinear layout warning.
     add(a3, chain_balloon_xml(
         oid(), p3, style, oid,
         [(10, 740, 150, 50, ["Third step."]),

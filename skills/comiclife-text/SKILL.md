@@ -76,14 +76,15 @@ carry their own tail, so tails can't anchor a chain at all).
 
 Instead, the runs of a multi-bubble balloon are emitted in comic reading
 order: **rows top-to-bottom, left-to-right within a row**. Two bubbles count
-as one row when the vertical offset of their centres is within the effective
-line tolerance: the larger of `--line-tolerance` and 30% of the smaller
-bubble's height. The size-relative part keeps level-looking rows together
-even with a small absolute tolerance (two 2-line bubbles offset 15pt are
-still one row), while clearly stepped rows stay separate. `extract`,
-`apply` and `diff` all use the same ordering, so an edits file built from
-the extracted text maps back onto the right runs — line *i* of an edit
-lands in the *i*-th bubble in reading order.
+as one row when the vertical offset of their centres is within the
+effective line tolerance: the larger of `--line-tolerance` and 13% of the
+horizontal offset between the centres (the line joining them may tilt up to
+~7.5° from horizontal). The slope part keeps level-looking rows together
+even with a small absolute tolerance (two bubbles 200pt apart and 15pt
+staggered are still one row), while clearly stepped rows stay separate.
+`extract`, `apply` and `diff` all use the same ordering, so an edits file
+built from the extracted text maps back onto the right runs — line *i* of
+an edit lands in the *i*-th bubble in reading order.
 
 ## Co-linear bubble warnings
 
