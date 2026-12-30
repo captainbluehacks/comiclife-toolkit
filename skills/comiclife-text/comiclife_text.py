@@ -53,8 +53,8 @@ DEFAULT_LINE_TOL = 10.0
 LINE_SLOPE_TOL = 0.13
 
 # Points; speech balloons whose bubbles lie this close (nearest bubble
-# centres, transitively) are read as one conversation so their lines can
-# interleave in reading order.
+# centres, side by side rather than stacked vertically, transitively) are
+# read as one conversation so their lines can interleave in reading order.
 DEFAULT_CONVO_GAP = 350.0
 
 # A speech cluster whose vertical centre span is at most this fraction of
@@ -202,23 +202,28 @@ def _order_cluster(units, tol, flat_ratio, slope):
     return _row_major_units(units, tol, slope)
 
 
-def _min_center_dist(a, b):
-    best = None
+def _convo_linked(a, b, gap):
+    """True if any pair of units from a and b is close enough to belong
+    to the same conversation: within `gap` points AND not stacked almost
+    vertically (the line between them must be no steeper than 45 degrees,
+    i.e. dy <= dx -- a large vertical gap is a panel boundary, not a
+    conversation gap)."""
     for u1 in a:
         for u2 in b:
-            d = ((u1["x"] - u2["x"]) ** 2 + (u1["y"] - u2["y"]) ** 2) ** 0.5
-            if best is None or d < best:
-                best = d
-    return best
+            dx = abs(u1["x"] - u2["x"])
+            dy = abs(u1["y"] - u2["y"])
+            if dy <= dx and (dx * dx + dy * dy) ** 0.5 <= gap:
+                return True
+    return False
 
 
 def _conversation_clusters(units, gap):
     """Merge speech units into conversation clusters.
 
     Two speech balloons join (transitively) when any pair of their bubble
-    centres is within `gap` points, so the lines of a two-speaker exchange
-    interleave in reading order.  Returns a list of clusters, each a list
-    of units."""
+    centres is within `gap` points and side by side (see _convo_linked),
+    so the lines of a two-speaker exchange interleave in reading order.
+    Returns a list of clusters, each a list of units."""
     order = []
     per = {}
     for u in units:
@@ -239,7 +244,7 @@ def _conversation_clusters(units, gap):
 
     for i in range(len(order)):
         for j in range(i + 1, len(order)):
-            if _min_center_dist(per[order[i]], per[order[j]]) <= gap:
+            if _convo_linked(per[order[i]], per[order[j]], gap):
                 ri, rj = find(i), find(j)
                 if ri != rj:
                     parent[ri] = rj

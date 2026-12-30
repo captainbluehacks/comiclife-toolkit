@@ -58,8 +58,9 @@ defaults misbehave):
   one reading row (combined with the slope below) and for the co-linear
   layout warnings.
 - `--conversation-gap PT` (default 350): speech balloons whose bubbles
-  lie this close (nearest centres, transitively) read as one
-  conversation, so their lines interleave in reading order.
+  lie this close (nearest centres, side by side rather than stacked
+  vertically, transitively) read as one conversation, so their lines
+  interleave in reading order.
 - `--flat-ratio R` (default 0.5): a speech cluster whose vertical span is
   at most R times its horizontal span reads as one left-to-right row.
 - `--row-slope S` (default 0.13): a reading row may tilt up to dy = S·dx
@@ -86,10 +87,12 @@ top-left of a panel.
 The ordering works in three steps:
 
 1. **Conversations** — speech balloons whose bubbles lie within
-   `--conversation-gap` of each other (nearest bubble centres, transitively)
-   are read as one conversation, so two speakers' lines interleave in the
-   correct order (e.g. "Thank you…" / "No problem." / "I know it's early." /
-   "How can I help?"). Balloons further apart stay separate units.
+   `--conversation-gap` of each other (nearest bubble centres, side by
+   side rather than stacked vertically — a large vertical gap is a panel
+   boundary, not a conversation — transitively) are read as one
+   conversation, so two speakers' lines interleave in the correct order
+   (e.g. "Thank you…" / "No problem." / "I know it's early." / "How can I
+   help?"). Balloons further apart stay separate units.
 2. **Within a conversation** — a *flat* cluster (vertical centre span at
    most `--flat-ratio` times the horizontal span) is one left-to-right row:
    bubbles fanned across a panel read left to right even when the middle

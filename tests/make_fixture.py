@@ -342,9 +342,12 @@ def main(argv):
         [(390, 0, 110, 60, ["Gamma line."]),
          (200, 0, 110, 60, ["Beta line."]),
          (10, 0, 110, 60, ["Alpha line."])]))
-    add(a3, balloon_xml(oid(), p3, style, 10, 150, 110, 40,
+    # On their own row (stacked well below the chain, so no conversation
+    # link): a near co-linear pair (dy=4pt -> warning) and a clearly lower
+    # balloon (no warning).
+    add(a3, balloon_xml(oid(), p3, style, 10, 250, 110, 40,
                         ["First speaker."], oid))
-    add(a3, balloon_xml(oid(), p3, style, 400, 154, 110, 40,
+    add(a3, balloon_xml(oid(), p3, style, 400, 254, 110, 40,
                         ["Second speaker."], oid))
     add(a3, balloon_xml(oid(), p3, style, 10, 320, 110, 40,
                         ["Lower balloon."], oid))
