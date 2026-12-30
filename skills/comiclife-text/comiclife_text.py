@@ -14,7 +14,7 @@ Subcommands
 
 Speech is read at bubble level: nearby balloons merge into conversations
 whose lines interleave in reading order (see --line-tolerance,
---conversation-gap, --flat-ratio and --row-slope).
+--conversation-gap and --row-slope).
 
 Standard library only; Python 3.8+.
 """
@@ -47,19 +47,17 @@ KIND_NAMES = {"B": "BALLOON", "C": "CAPTION", "L": "LETTERING"}
 # reading row, and the co-linear threshold for layout warnings.
 DEFAULT_LINE_TOL = 10.0
 
-# Maximum slope (vertical / horizontal offset of two bubble centres) for
-# them to still count as one reading row -- the line joining them may tilt
-# up to ~7.5 degrees from horizontal.
+# Extra row-band width per point of horizontal offset: two bubble centres
+# count as one reading row (and their balloons as one conversation) when
+# the vertical offset is at most --line-tolerance plus this times the
+# horizontal offset -- the line joining them may tilt up to ~7.5 degrees
+# from horizontal at the default.
 LINE_SLOPE_TOL = 0.13
 
-# Points; speech balloons whose bubbles lie this close (nearest bubble
-# centres, side by side rather than stacked vertically, transitively) are
-# read as one conversation so their lines can interleave in reading order.
+# Points; speech balloons whose nearest bubble centres lie within this
+# distance and on roughly the same reading row read as one conversation
+# (so their lines interleave in reading order), transitively.
 DEFAULT_CONVO_GAP = 350.0
-
-# A speech cluster whose vertical centre span is at most this fraction of
-# its horizontal span reads as a single left-to-right row.
-DEFAULT_FLAT_RATIO = 0.5
 
 
 # ---------------------------------------------------------------------------
@@ -161,22 +159,18 @@ def _row_major_units(units, tol, slope):
     within a row.
 
     A unit joins the current row when its vertical offset from the row's
-    running reference centre is within the effective band: the larger of
-    the absolute tolerance and `slope` times the horizontal offset (the
-    line joining the centres may tilt up to ~7.5 degrees from horizontal
-    at the default slope).  The slope part keeps level-looking rows
-    together even when the absolute tolerance is small, while clearly
-    stepped rows stay separate.  Ties keep document order (stable)."""
+    topmost unit is within the row band: `tol` plus `slope` times the
+    horizontal offset (the line joining the centres may tilt up to ~7.5
+    degrees from horizontal at the default slope).  Anchoring on the
+    row's topmost unit (rather than a moving average) keeps the band
+    stable as the row grows.  Ties keep document order (stable)."""
     rows = []
     for u in sorted(units, key=lambda u: (u["y"], u["x"])):
         if rows:
             row = rows[-1]
             dx = abs(u["x"] - row["x"])
-            if abs(u["y"] - row["y"]) <= max(tol, slope * dx):
+            if abs(u["y"] - row["y"]) <= tol + slope * dx:
                 row["items"].append(u)
-                n = len(row["items"])
-                row["x"] = (row["x"] * (n - 1) + u["x"]) / n
-                row["y"] = (row["y"] * (n - 1) + u["y"]) / n
                 continue
         rows.append({"x": u["x"], "y": u["y"], "items": [u]})
     ordered = []
@@ -186,42 +180,42 @@ def _row_major_units(units, tol, slope):
     return ordered
 
 
-def _order_cluster(units, tol, flat_ratio, slope):
+def _order_cluster(units, tol, slope):
     """Reading order for one conversation cluster.
 
-    A flat cluster -- vertical centre span at most `flat_ratio` times the
-    horizontal span -- is one left-to-right row: bubbles fanned across a
-    panel read left to right even when the middle bubble sits lowest.
-    Otherwise rows top-to-bottom, left-to-right within a row (see
-    _row_major_units)."""
+    A cluster whose vertical centre span fits within one row band at its
+    own width (`tol` + `slope` times the horizontal span) is one
+    left-to-right row: bubbles fanned across a panel read left to right
+    even when the middle bubble dips lowest.  Otherwise rows top-to-bottom,
+    left-to-right within a row (see _row_major_units)."""
     xs = [u["x"] for u in units]
     ys = [u["y"] for u in units]
     width = max(xs) - min(xs)
-    if width > 0 and max(ys) - min(ys) <= flat_ratio * width:
+    if width > 0 and max(ys) - min(ys) <= tol + slope * width:
         return sorted(units, key=lambda u: u["x"])
     return _row_major_units(units, tol, slope)
 
 
-def _convo_linked(a, b, gap):
+def _convo_linked(a, b, gap, tol, slope):
     """True if any pair of units from a and b is close enough to belong
-    to the same conversation: within `gap` points AND not stacked almost
-    vertically (the line between them must be no steeper than 45 degrees,
-    i.e. dy <= dx -- a large vertical gap is a panel boundary, not a
-    conversation gap)."""
+    to the same conversation: within `gap` points AND on roughly the same
+    reading row (vertical offset at most `tol` plus `slope` times the
+    horizontal offset).  A pair stacked almost vertically is a new beat
+    or a panel boundary, not a conversation link."""
     for u1 in a:
         for u2 in b:
             dx = abs(u1["x"] - u2["x"])
             dy = abs(u1["y"] - u2["y"])
-            if dy <= dx and (dx * dx + dy * dy) ** 0.5 <= gap:
+            if dy <= tol + slope * dx and (dx * dx + dy * dy) ** 0.5 <= gap:
                 return True
     return False
 
 
-def _conversation_clusters(units, gap):
+def _conversation_clusters(units, gap, tol, slope):
     """Merge speech units into conversation clusters.
 
-    Two speech balloons join (transitively) when any pair of their bubble
-    centres is within `gap` points and side by side (see _convo_linked),
+    Two speech balloons join (transitively) when a pair of their bubble
+    centres is close enough to read as the same row (see _convo_linked),
     so the lines of a two-speaker exchange interleave in reading order.
     Returns a list of clusters, each a list of units."""
     order = []
@@ -244,7 +238,7 @@ def _conversation_clusters(units, gap):
 
     for i in range(len(order)):
         for j in range(i + 1, len(order)):
-            if _convo_linked(per[order[i]], per[order[j]], gap):
+            if _convo_linked(per[order[i]], per[order[j]], gap, tol, slope):
                 ri, rj = find(i), find(j)
                 if ri != rj:
                     parent[ri] = rj
@@ -265,7 +259,7 @@ def _conversation_clusters(units, gap):
     return clusters
 
 
-def _page_unit_sequences(els, line_tol, convo_gap, flat_ratio, slope):
+def _page_unit_sequences(els, line_tol, convo_gap, slope):
     """Build a page's reading units and return (flat, elements).
 
     Units: one per bubble of a speech balloon (so speech from different
@@ -294,8 +288,9 @@ def _page_unit_sequences(els, line_tol, convo_gap, flat_ratio, slope):
         units.append({"x": cx, "y": cy, "element": el,
                       "tspans": list(el.iter(PQ + "tspan"))})
 
-    sequences = [_order_cluster(c, line_tol, flat_ratio, slope)
-                 for c in _conversation_clusters(units, convo_gap)]
+    sequences = [_order_cluster(c, line_tol, slope)
+                 for c in _conversation_clusters(units, convo_gap,
+                                                 line_tol, slope)]
     for u in units:
         if local_tag(u["element"]) != "Balloon":
             sequences.append([u])
@@ -309,11 +304,8 @@ def _page_unit_sequences(els, line_tol, convo_gap, flat_ratio, slope):
         if rows:
             row = rows[-1]
             dx = abs(left - row["x"])
-            if abs(top - row["y"]) <= max(line_tol, slope * dx):
+            if abs(top - row["y"]) <= line_tol + slope * dx:
                 row["items"].append(s)
-                n = len(row["items"])
-                row["x"] = (row["x"] * (n - 1) + left) / n
-                row["y"] = (row["y"] * (n - 1) + top) / n
                 continue
         rows.append({"x": left, "y": top, "items": [s]})
     flat = []
@@ -413,9 +405,7 @@ def co_linear_warnings(pageno, page_items, tol):
 
 
 def collect_text(root, line_tol=DEFAULT_LINE_TOL,
-                 convo_gap=DEFAULT_CONVO_GAP,
-                 flat_ratio=DEFAULT_FLAT_RATIO,
-                 slope=LINE_SLOPE_TOL):
+                 convo_gap=DEFAULT_CONVO_GAP, slope=LINE_SLOPE_TOL):
     """Walk cl:pages (NOT templatePages) and return (items, warnings, units).
 
     items: one per text element, in page order then reading order (each
@@ -443,7 +433,7 @@ def collect_text(root, line_tol=DEFAULT_LINE_TOL,
                 found = list(arr2)
         texts = gather_text_elements(found)
         flat, elements = _page_unit_sequences(texts, line_tol, convo_gap,
-                                              flat_ratio, slope)
+                                              slope)
         seq = {}
         item_by_el = {}
         page_items = []
@@ -496,9 +486,7 @@ def get_text_parent(element, pmap):
 
 
 def apply_edits(root, edits, line_tol=DEFAULT_LINE_TOL,
-                convo_gap=DEFAULT_CONVO_GAP,
-                flat_ratio=DEFAULT_FLAT_RATIO,
-                slope=LINE_SLOPE_TOL):
+                convo_gap=DEFAULT_CONVO_GAP, slope=LINE_SLOPE_TOL):
     """Apply edits in place. Returns list of (id, old_lines, new_lines).
 
     Edit lines are consumed in the element's reading order (see
@@ -506,7 +494,7 @@ def apply_edits(root, edits, line_tol=DEFAULT_LINE_TOL,
     onto the right runs, including speech interleaved across a
     conversation.
     """
-    items, _, _ = collect_text(root, line_tol, convo_gap, flat_ratio, slope)
+    items, _, _ = collect_text(root, line_tol, convo_gap, slope)
     items = {it["id"]: it for it in items}
     pmap = tspan_parent_map(root)
     changed = []
@@ -591,8 +579,7 @@ def cmd_extract(args):
     header, members = read_comiclife(args.file)
     root = parse_index(get_index_bytes(header, members))
     items, warnings, units_seq = collect_text(
-        root, args.line_tolerance, args.conversation_gap,
-        args.flat_ratio, args.row_slope)
+        root, args.line_tolerance, args.conversation_gap, args.row_slope)
     n_pages = len(get_pages(root))
     counts = {}
     for it in items:
@@ -717,8 +704,7 @@ def cmd_apply(args):
     header, members = read_comiclife(args.file)
     root = parse_index(get_index_bytes(header, members))
     items, _, _ = collect_text(root, args.line_tolerance,
-                               args.conversation_gap, args.flat_ratio,
-                               args.row_slope)
+                               args.conversation_gap, args.row_slope)
     orig_items = {it["id"]: it for it in items}
 
     edits = load_edits(args.edits)
@@ -739,8 +725,7 @@ def cmd_apply(args):
         return 2
 
     changed = apply_edits(root, edits, args.line_tolerance,
-                          args.conversation_gap, args.flat_ratio,
-                          args.row_slope)
+                          args.conversation_gap, args.row_slope)
     new_xml = serialize_index(root)
     new_bytes = repack(header, members, new_xml)
 
@@ -773,8 +758,7 @@ def cmd_apply(args):
                 ok = False
     new_root = parse_index(get_index_bytes(h2, m2))
     new_items, _, _ = collect_text(new_root, args.line_tolerance,
-                                   args.conversation_gap, args.flat_ratio,
-                                   args.row_slope)
+                                   args.conversation_gap, args.row_slope)
     new_items = {it["id"]: it for it in new_items}
     expected = {tid: new_lines for tid, _, new_lines in changed}
     if set(new_items) != set(orig_items):
@@ -802,8 +786,7 @@ def cmd_diff(args):
         header, members = read_comiclife(path)
         root = parse_index(get_index_bytes(header, members))
         items, _, _ = collect_text(root, args.line_tolerance,
-                                   args.conversation_gap, args.flat_ratio,
-                                   args.row_slope)
+                                   args.conversation_gap, args.row_slope)
         return {it["id"]: it for it in items}
 
     a = text_map(args.a)
@@ -855,15 +838,11 @@ def main(argv=None):
                         default=DEFAULT_CONVO_GAP, metavar="PT",
                         help="pt distance within which speech bubbles join"
                              " the same conversation (default %(default)s)")
-    common.add_argument("--flat-ratio", type=float,
-                        default=DEFAULT_FLAT_RATIO, metavar="R",
-                        help="a speech cluster whose vertical span is at"
-                             " most R times its horizontal span reads as"
-                             " one left-to-right row (default %(default)s)")
     common.add_argument("--row-slope", type=float, default=LINE_SLOPE_TOL,
                         metavar="S",
-                        help="max dy/dx tilt of a reading row"
-                             " (default %(default)s)")
+                        help="extra row-band width per point of horizontal"
+                             " offset (dy = line-tolerance + S*dx counts as"
+                             " one row; default %(default)s)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("extract", parents=[common],

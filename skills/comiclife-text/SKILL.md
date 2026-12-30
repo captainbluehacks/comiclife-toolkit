@@ -54,17 +54,19 @@ CTL diff A.comiclife B.comiclife         unified text diff (exit 1 if any differ
 All three commands accept reading-order parameters (tune per comic if the
 defaults misbehave):
 
-- `--line-tolerance PT` (default 10): the vertical-centre tolerance for
-  one reading row (combined with the slope below) and for the co-linear
-  layout warnings.
-- `--conversation-gap PT` (default 350): speech balloons whose bubbles
-  lie this close (nearest centres, side by side rather than stacked
-  vertically, transitively) read as one conversation, so their lines
-  interleave in reading order.
-- `--flat-ratio R` (default 0.5): a speech cluster whose vertical span is
-  at most R times its horizontal span reads as one left-to-right row.
-- `--row-slope S` (default 0.13): a reading row may tilt up to dy = S·dx
-  (about 7.5° at the default).
+- `--line-tolerance PT` (default 10): the base vertical-centre tolerance
+  for one reading row (combined with the slope below) and for the
+  co-linear layout warnings.
+- `--conversation-gap PT` (default 350): speech balloons whose nearest
+  bubble centres lie this close and on roughly the same reading row
+  (transitively) read as one conversation, so their lines interleave in
+  reading order.
+- `--row-slope S` (default 0.13): extra row-band width per point of
+  horizontal offset — two bubble centres count as one reading row when
+  dy ≤ line-tolerance + S·dx (about 7.5° tilt at the default).  The same
+  row band defines whether a wide speech cluster is one left-to-right
+  row, and whether two speech balloons are "on the same row" for
+  conversation linking.
 
 ## Element IDs
 
@@ -86,25 +88,27 @@ top-left of a panel.
 
 The ordering works in three steps:
 
-1. **Conversations** — speech balloons whose bubbles lie within
-   `--conversation-gap` of each other (nearest bubble centres, side by
-   side rather than stacked vertically — a large vertical gap is a panel
-   boundary, not a conversation — transitively) are read as one
-   conversation, so two speakers' lines interleave in the correct order
+1. **Conversations** — speech balloons whose nearest bubble centres are
+   within `--conversation-gap` and on roughly the same reading row
+   (vertical offset ≤ `--line-tolerance` + `--row-slope` × horizontal
+   offset — a pair stacked almost vertically is a new beat or a panel
+   boundary, not a conversation link) are read as one conversation,
+   transitively, so two speakers' lines interleave in the correct order
    (e.g. "Thank you…" / "No problem." / "I know it's early." / "How can I
-   help?"). Balloons further apart stay separate units.
-2. **Within a conversation** — a *flat* cluster (vertical centre span at
-   most `--flat-ratio` times the horizontal span) is one left-to-right row:
-   bubbles fanned across a panel read left to right even when the middle
-   bubble sits lowest. Otherwise rows are read top-to-bottom, left-to-right
-   within a row. Two bubbles count as one row when the vertical offset of
-   their centres is within the larger of `--line-tolerance` and
-   `--row-slope` times the horizontal offset (the line joining them may
-   tilt up to ~7.5° at the default slope) — so two bubbles 200pt apart and
-   15pt staggered are still one row, while clearly stepped rows stay
-   separate.
+   help?").  Balloons further apart stay separate units.
+2. **Within a conversation** — a cluster whose vertical centre span fits
+   within one row band at its own width (`--line-tolerance` +
+   `--row-slope` × the horizontal span) is one left-to-right row: bubbles
+   fanned across a panel read left to right even when the middle bubble
+   dips lowest.  Otherwise rows are read top-to-bottom, left-to-right
+   within a row.  A bubble joins the current row when its vertical offset
+   from the row's topmost bubble is within the row band (`--line-tolerance`
+   + `--row-slope` × the horizontal offset) — so two bubbles
+   200pt apart and 15pt staggered are still one row, while clearly
+   stepped rows stay separate.
 3. **Across the page** — conversations and captions/lettering are grouped
-   into rows top-to-bottom and read left-to-right within a row.
+   into rows top-to-bottom and read left-to-right within a row (same row
+   band, anchored on the row's topmost element).
 
 `extract`, `apply` and `diff` all use the same ordering, so an edits file
 built from the extracted text maps back onto the right runs — line *i* of

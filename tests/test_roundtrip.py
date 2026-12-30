@@ -283,8 +283,6 @@ def main():
                                    ctl.DEFAULT_LINE_TOL,
                                    "conversation_gap":
                                    ctl.DEFAULT_CONVO_GAP,
-                                   "flat_ratio":
-                                   ctl.DEFAULT_FLAT_RATIO,
                                    "row_slope": ctl.LINE_SLOPE_TOL})())
         finally:
             ctl.read_comiclife = real_read
