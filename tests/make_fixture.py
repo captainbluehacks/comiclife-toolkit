@@ -317,11 +317,22 @@ def main(argv):
     add(a1, balloon_xml(oid(), p1, style, 400, 0, 110, 70,
                         ["Hello world.", "Second line."], oid))
     add(a1, lettering_xml(oid(), p1, style, 10, 300, 190, 20, ""))
-    # Page 2: balloon, lettering, two-line caption.
+    # Page 2: balloon, lettering, two-line caption, plus a two-speaker
+    # conversation: a two-bubble balloon whose two bubbles are separated by
+    # a single-bubble balloon.  All three bubbles are within the 350pt
+    # conversation gap and the cluster is flat (10pt vertical span over
+    # 200pt), so it reads left to right with the lines interleaved:
+    # P2-B2 line 1, P2-B3, P2-B2 line 2.
     add(a2, balloon_xml(oid(), p2, style, 10, 0, 110, 60,
                         ["Not if you are here."], oid))
     add(a2, lettering_xml(oid(), p2, style, 10, 100, 190, 20, "SFX"))
     add(a2, caption_xml(oid(), p2, style, 10, 200, 190, 40, ["The end.", "[fin]"]))
+    add(a2, chain_balloon_xml(
+        oid(), p2, style, oid,
+        [(275, 260, 110, 40, ["Conv A one."]),
+         (475, 260, 110, 40, ["Conv A two."])]))
+    add(a2, balloon_xml(oid(), p2, style, 385, 270, 110, 40,
+                        ["Conv B one."], oid))
     # Page 3: a three-bubble speech chain stored in REVERSED document order
     # (tail bubble first, as Comic Life writes it); reading order is
     # left to right.  Plus a near co-linear pair (dy=4pt -> warning) and a

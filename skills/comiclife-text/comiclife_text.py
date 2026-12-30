@@ -12,6 +12,10 @@ Subcommands
   apply    FILE EDITS [-o OUT]          apply JSON edits, repack, verify
   diff     FILE_A FILE_B                text-only diff between two files
 
+Speech is read at bubble level: nearby balloons merge into conversations
+whose lines interleave in reading order (see --line-tolerance,
+--conversation-gap, --flat-ratio and --row-slope).
+
 Standard library only; Python 3.8+.
 """
 
@@ -39,9 +43,23 @@ INDEX_MEMBER = "index.xml.gz"
 TEXT_KINDS = {"Balloon": "B", "Caption": "C", "Lettering": "L"}
 KIND_NAMES = {"B": "BALLOON", "C": "CAPTION", "L": "LETTERING"}
 
-# Points; the co-linear threshold for layout warnings (bubbles whose
-# vertical centres are within this distance count as one reading line).
+# Points; vertical-centre tolerance for treating speech bubbles as one
+# reading row, and the co-linear threshold for layout warnings.
 DEFAULT_LINE_TOL = 10.0
+
+# Maximum slope (vertical / horizontal offset of two bubble centres) for
+# them to still count as one reading row -- the line joining them may tilt
+# up to ~7.5 degrees from horizontal.
+LINE_SLOPE_TOL = 0.13
+
+# Points; speech balloons whose bubbles lie this close (nearest bubble
+# centres, transitively) are read as one conversation so their lines can
+# interleave in reading order.
+DEFAULT_CONVO_GAP = 350.0
+
+# A speech cluster whose vertical centre span is at most this fraction of
+# its horizontal span reads as a single left-to-right row.
+DEFAULT_FLAT_RATIO = 0.5
 
 
 # ---------------------------------------------------------------------------
@@ -112,18 +130,6 @@ def local_tag(el):
     return el.tag.split("}", 1)[1] if "}" in el.tag else el.tag
 
 
-def frame_key(el):
-    f = el.find(CL + "frame")
-    if f is not None:
-        r = f.find(PQ + "rect")
-        if r is not None:
-            try:
-                return (float(r.get(PQA + "y")), float(r.get(PQA + "x")))
-            except (TypeError, ValueError):
-                pass
-    return (float("inf"), float("inf"))
-
-
 def _frame_rect(el):
     f = el.find(CL + "frame")
     if f is None:
@@ -150,40 +156,175 @@ def _balloon_bubbles(el):
     return list(el.iter(CL + "Bubble"))
 
 
-# Maximum slope (vertical offset / horizontal offset of the bubble centres)
-# for two bubbles to still count as one reading row -- i.e. how far the
-# line joining their centres may tilt from the horizontal.
-LINE_SLOPE_TOL = 0.13
+def _row_major_units(units, tol, slope):
+    """Sort reading units row-major: rows top to bottom, left to right
+    within a row.
 
-
-def reading_order_bubbles(bubbles, tol=DEFAULT_LINE_TOL):
-    """Sort Bubble elements in comic reading order: rows top to bottom,
-    left to right within a row.
-
-    A new bubble joins the current row when its vertical offset from the
-    row's reference centre is within the effective band for the pair: the
-    larger of the absolute tolerance and LINE_SLOPE_TOL times the horizontal
-    offset.  The slope part keeps level-looking rows together even when the
-    absolute tolerance is small, while clearly stepped rows stay separate.
-    Ties keep document order (stable)."""
+    A unit joins the current row when its vertical offset from the row's
+    running reference centre is within the effective band: the larger of
+    the absolute tolerance and `slope` times the horizontal offset (the
+    line joining the centres may tilt up to ~7.5 degrees from horizontal
+    at the default slope).  The slope part keeps level-looking rows
+    together even when the absolute tolerance is small, while clearly
+    stepped rows stay separate.  Ties keep document order (stable)."""
     rows = []
-    for b in sorted(bubbles, key=lambda b: (_center(b)[1], _center(b)[0])):
-        cx, cy = _center(b)
+    for u in sorted(units, key=lambda u: (u["y"], u["x"])):
         if rows:
             row = rows[-1]
-            dx = abs(cx - row["x"])
-            if abs(cy - row["y"]) <= max(tol, LINE_SLOPE_TOL * dx):
-                row["items"].append((cx, b))
+            dx = abs(u["x"] - row["x"])
+            if abs(u["y"] - row["y"]) <= max(tol, slope * dx):
+                row["items"].append(u)
                 n = len(row["items"])
-                row["x"] = (row["x"] * (n - 1) + cx) / n
-                row["y"] = (row["y"] * (n - 1) + cy) / n
+                row["x"] = (row["x"] * (n - 1) + u["x"]) / n
+                row["y"] = (row["y"] * (n - 1) + u["y"]) / n
                 continue
-        rows.append({"x": cx, "y": cy, "items": [(cx, b)]})
+        rows.append({"x": u["x"], "y": u["y"], "items": [u]})
     ordered = []
     for row in rows:
-        row["items"].sort(key=lambda p: p[0])
-        ordered.extend(b for _, b in row["items"])
+        row["items"].sort(key=lambda u: u["x"])
+        ordered.extend(row["items"])
     return ordered
+
+
+def _order_cluster(units, tol, flat_ratio, slope):
+    """Reading order for one conversation cluster.
+
+    A flat cluster -- vertical centre span at most `flat_ratio` times the
+    horizontal span -- is one left-to-right row: bubbles fanned across a
+    panel read left to right even when the middle bubble sits lowest.
+    Otherwise rows top-to-bottom, left-to-right within a row (see
+    _row_major_units)."""
+    xs = [u["x"] for u in units]
+    ys = [u["y"] for u in units]
+    width = max(xs) - min(xs)
+    if width > 0 and max(ys) - min(ys) <= flat_ratio * width:
+        return sorted(units, key=lambda u: u["x"])
+    return _row_major_units(units, tol, slope)
+
+
+def _min_center_dist(a, b):
+    best = None
+    for u1 in a:
+        for u2 in b:
+            d = ((u1["x"] - u2["x"]) ** 2 + (u1["y"] - u2["y"]) ** 2) ** 0.5
+            if best is None or d < best:
+                best = d
+    return best
+
+
+def _conversation_clusters(units, gap):
+    """Merge speech units into conversation clusters.
+
+    Two speech balloons join (transitively) when any pair of their bubble
+    centres is within `gap` points, so the lines of a two-speaker exchange
+    interleave in reading order.  Returns a list of clusters, each a list
+    of units."""
+    order = []
+    per = {}
+    for u in units:
+        if local_tag(u["element"]) != "Balloon":
+            continue
+        key = id(u["element"])
+        if key not in per:
+            per[key] = []
+            order.append(key)
+        per[key].append(u)
+    parent = list(range(len(order)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(len(order)):
+        for j in range(i + 1, len(order)):
+            if _min_center_dist(per[order[i]], per[order[j]]) <= gap:
+                ri, rj = find(i), find(j)
+                if ri != rj:
+                    parent[ri] = rj
+    roots = []
+    seen = set()
+    for i in range(len(order)):
+        r = find(i)
+        if r not in seen:
+            seen.add(r)
+            roots.append(r)
+    clusters = []
+    for r in roots:
+        cluster = []
+        for i in range(len(order)):
+            if find(i) == r:
+                cluster.extend(per[order[i]])
+        clusters.append(cluster)
+    return clusters
+
+
+def _page_unit_sequences(els, line_tol, convo_gap, flat_ratio, slope):
+    """Build a page's reading units and return (flat, elements).
+
+    Units: one per bubble of a speech balloon (so speech from different
+    balloons can interleave), one per caption/lettering element.  Speech
+    units are merged into conversation clusters (see
+    _conversation_clusters); each cluster is internally ordered (see
+    _order_cluster); clusters and standalone text elements are then
+    grouped into rows top-to-bottom and read left-to-right within a row.
+
+    `flat` is the fully interleaved reading sequence of unit dicts
+    ({"x", "y", "element", "tspans"}); `elements` is the list of text
+    elements in first-appearance order."""
+    units = []
+    for el in els:
+        if local_tag(el) == "Balloon":
+            bubbles = list(el.iter(CL + "Bubble"))
+            bubble_tspans = [list(b.iter(PQ + "tspan")) for b in bubbles]
+            if bubbles and sum(len(t) for t in bubble_tspans) == \
+                    len(list(el.iter(PQ + "tspan"))):
+                for b, ts in zip(bubbles, bubble_tspans):
+                    cx, cy = _center(b)
+                    units.append({"x": cx, "y": cy, "element": el,
+                                  "tspans": ts})
+                continue
+        cx, cy = _center(el)
+        units.append({"x": cx, "y": cy, "element": el,
+                      "tspans": list(el.iter(PQ + "tspan"))})
+
+    sequences = [_order_cluster(c, line_tol, flat_ratio, slope)
+                 for c in _conversation_clusters(units, convo_gap)]
+    for u in units:
+        if local_tag(u["element"]) != "Balloon":
+            sequences.append([u])
+
+    rows = []
+    for s in sorted(sequences,
+                    key=lambda s: (min(u["y"] for u in s),
+                                   min(u["x"] for u in s))):
+        top = min(u["y"] for u in s)
+        left = min(u["x"] for u in s)
+        if rows:
+            row = rows[-1]
+            dx = abs(left - row["x"])
+            if abs(top - row["y"]) <= max(line_tol, slope * dx):
+                row["items"].append(s)
+                n = len(row["items"])
+                row["x"] = (row["x"] * (n - 1) + left) / n
+                row["y"] = (row["y"] * (n - 1) + top) / n
+                continue
+        rows.append({"x": left, "y": top, "items": [s]})
+    flat = []
+    for row in rows:
+        row["items"].sort(key=lambda s: min(u["x"] for u in s))
+        for s in row["items"]:
+            flat.extend(s)
+
+    elements = []
+    seen = set()
+    for u in flat:
+        key = id(u["element"])
+        if key not in seen:
+            seen.add(key)
+            elements.append(u["element"])
+    return flat, elements
 
 
 def gather_text_elements(children):
@@ -205,29 +346,6 @@ def get_pages(root):
         raise ValueError("no cl:pages element in index.xml")
     arr = pages_el.find(PQ + "array")
     return list(arr) if arr is not None else []
-
-
-def _text_item(pageno, letter, index, el, line_tol):
-    """Build one collected item.  For a multi-bubble speech chain the runs
-    are flattened in reading order (see reading_order_bubbles); the item
-    remembers that tspan order so `apply` maps edit lines back correctly."""
-    bubbles = _balloon_bubbles(el) if letter == "B" else []
-    tspans_doc = list(el.iter(PQ + "tspan"))
-    tspans = tspans_doc
-    if len(bubbles) > 1:
-        tspans_ro = []
-        for b in reading_order_bubbles(bubbles, line_tol):
-            tspans_ro.extend(t for t in b.iter(PQ + "tspan"))
-        if len(tspans_ro) == len(tspans_doc):
-            tspans = tspans_ro
-    return {
-        "id": "P%d-%s%d" % (pageno, letter, index),
-        "page": pageno,
-        "kind": letter,
-        "element": el,
-        "lines": [tspan_text(t) for t in tspans],
-        "tspans": tspans,
-    }
 
 
 def _bubble_centers(el):
@@ -289,18 +407,27 @@ def co_linear_warnings(pageno, page_items, tol):
     return out
 
 
-def collect_text(root, line_tol=DEFAULT_LINE_TOL):
-    """Walk cl:pages (NOT templatePages) and return (items, warnings).
+def collect_text(root, line_tol=DEFAULT_LINE_TOL,
+                 convo_gap=DEFAULT_CONVO_GAP,
+                 flat_ratio=DEFAULT_FLAT_RATIO,
+                 slope=LINE_SLOPE_TOL):
+    """Walk cl:pages (NOT templatePages) and return (items, warnings, units).
 
-    Items are in page order then reading order (frame y, then x; ties keep
-    document order).  Each item: {"id", "page", "kind" (B/C/L), "element",
-    "lines", "tspans"} where "lines"/"tspans" follow reading order for
-    multi-bubble speech chains (see reading_order_bubbles).
+    items: one per text element, in page order then reading order (each
+    element's first appearance).  Each item: {"id", "page", "kind" (B/C/L),
+    "element", "lines", "tspans"} where "lines"/"tspans" follow reading
+    order -- for speech interleaved across a conversation, in the order
+    the runs are read.
 
-    warnings: co-linear balloon pairs per page (see co_linear_warnings).
+    units: the page-ordered list of (item, unit_lines) pairs giving the
+    fully interleaved reading sequence (see _page_unit_sequences); an
+    element's ID may appear in several units of one conversation.
+
+    warnings: layout warnings per page (see co_linear_warnings).
     """
     items = []
     warnings = []
+    units_seq = []
     pages = get_pages(root)
     for pageno, page in enumerate(pages, 1):
         found = []
@@ -310,16 +437,32 @@ def collect_text(root, line_tol=DEFAULT_LINE_TOL):
             if arr2 is not None:
                 found = list(arr2)
         texts = gather_text_elements(found)
-        texts.sort(key=frame_key)  # stable: ties keep document order
+        flat, elements = _page_unit_sequences(texts, line_tol, convo_gap,
+                                              flat_ratio, slope)
         seq = {}
+        item_by_el = {}
         page_items = []
-        for el in texts:
+        for el in elements:
             letter = TEXT_KINDS[local_tag(el)]
             seq[letter] = seq.get(letter, 0) + 1
-            page_items.append(_text_item(pageno, letter, seq[letter], el, line_tol))
-        items.extend(page_items)
+            it = {
+                "id": "P%d-%s%d" % (pageno, letter, seq[letter]),
+                "page": pageno,
+                "kind": letter,
+                "element": el,
+                "lines": [],
+                "tspans": [],
+            }
+            item_by_el[id(el)] = it
+            items.append(it)
+            page_items.append(it)
+        for u in flat:
+            it = item_by_el[id(u["element"])]
+            it["lines"].extend(tspan_text(t) for t in u["tspans"])
+            it["tspans"].extend(u["tspans"])
+            units_seq.append((it, [tspan_text(t) for t in u["tspans"]]))
         warnings.extend(co_linear_warnings(pageno, page_items, line_tol))
-    return items, warnings
+    return items, warnings, units_seq
 
 
 # ---------------------------------------------------------------------------
@@ -347,14 +490,18 @@ def get_text_parent(element, pmap):
     return ET.SubElement(string, PQ + "text")
 
 
-def apply_edits(root, edits, line_tol=DEFAULT_LINE_TOL):
+def apply_edits(root, edits, line_tol=DEFAULT_LINE_TOL,
+                convo_gap=DEFAULT_CONVO_GAP,
+                flat_ratio=DEFAULT_FLAT_RATIO,
+                slope=LINE_SLOPE_TOL):
     """Apply edits in place. Returns list of (id, old_lines, new_lines).
 
     Edit lines are consumed in the element's reading order (see
     collect_text), so an edits file built from `extract` output maps back
-    onto the right runs, including reversed speech chains.
+    onto the right runs, including speech interleaved across a
+    conversation.
     """
-    items, _ = collect_text(root, line_tol)
+    items, _, _ = collect_text(root, line_tol, convo_gap, flat_ratio, slope)
     items = {it["id"]: it for it in items}
     pmap = tspan_parent_map(root)
     changed = []
@@ -438,7 +585,9 @@ def repack(header, members, new_index_xml):
 def cmd_extract(args):
     header, members = read_comiclife(args.file)
     root = parse_index(get_index_bytes(header, members))
-    items, warnings = collect_text(root, args.line_tolerance)
+    items, warnings, units_seq = collect_text(
+        root, args.line_tolerance, args.conversation_gap,
+        args.flat_ratio, args.row_slope)
     n_pages = len(get_pages(root))
     counts = {}
     for it in items:
@@ -455,23 +604,33 @@ def cmd_extract(args):
                             for k in sorted(counts)),
                   n_lines))
     out.append("# IDs: P<page>-<K><n> (B=balloon, C=caption, L=lettering),")
-    out.append("# reading order (top-to-bottom, left-to-right) within each page.")
-    out.append("# Multi-bubble speech chains are emitted in reading order:")
-    out.append("# rows top-to-bottom, left-to-right within a row.")
+    out.append("# in reading order (top-to-bottom, left-to-right) per page.")
+    out.append("# Speech conversations interleave: an element's lines may")
+    out.append("# appear in several places (the JSON carries the full line")
+    out.append("# list per element).")
     out.append("# Each line is one text run; use the IDs in an edits file to")
     out.append("# replace the lines of that element.")
     out.append("")
     current_page = None
-    for it in items:
+    last_key = None
+    empty_seen = set()
+    for it, unit_lines in units_seq:
         if it["page"] != current_page:
             current_page = it["page"]
             out.append("=== Page %d ===" % current_page)
-        if it["lines"]:
-            out.append("  %s  [%s]" % (it["id"], KIND_NAMES[it["kind"]]))
-            for line in it["lines"]:
+            last_key = None
+            empty_seen = set()
+        key = id(it["element"])
+        if unit_lines:
+            if key != last_key:
+                out.append("  %s  [%s]" % (it["id"], KIND_NAMES[it["kind"]]))
+                last_key = key
+            for line in unit_lines:
                 out.append("    " + line)
-        else:
+        elif not it["tspans"] and key not in empty_seen:
             out.append("  %s  [%s]  (empty)" % (it["id"], KIND_NAMES[it["kind"]]))
+            empty_seen.add(key)
+            last_key = key
 
     out.append("")
     out.append("# Co-linear bubble warnings (tolerance %.1fpt):" % args.line_tolerance)
@@ -552,7 +711,9 @@ def load_edits(path):
 def cmd_apply(args):
     header, members = read_comiclife(args.file)
     root = parse_index(get_index_bytes(header, members))
-    items, _ = collect_text(root, args.line_tolerance)
+    items, _, _ = collect_text(root, args.line_tolerance,
+                               args.conversation_gap, args.flat_ratio,
+                               args.row_slope)
     orig_items = {it["id"]: it for it in items}
 
     edits = load_edits(args.edits)
@@ -572,7 +733,9 @@ def cmd_apply(args):
                          % ", ".join(dupes))
         return 2
 
-    changed = apply_edits(root, edits, args.line_tolerance)
+    changed = apply_edits(root, edits, args.line_tolerance,
+                          args.conversation_gap, args.flat_ratio,
+                          args.row_slope)
     new_xml = serialize_index(root)
     new_bytes = repack(header, members, new_xml)
 
@@ -604,7 +767,9 @@ def cmd_apply(args):
                                  "(data or metadata)\n" % i1.name)
                 ok = False
     new_root = parse_index(get_index_bytes(h2, m2))
-    new_items, _ = collect_text(new_root, args.line_tolerance)
+    new_items, _, _ = collect_text(new_root, args.line_tolerance,
+                                   args.conversation_gap, args.flat_ratio,
+                                   args.row_slope)
     new_items = {it["id"]: it for it in new_items}
     expected = {tid: new_lines for tid, _, new_lines in changed}
     if set(new_items) != set(orig_items):
@@ -631,7 +796,9 @@ def cmd_diff(args):
     def text_map(path):
         header, members = read_comiclife(path)
         root = parse_index(get_index_bytes(header, members))
-        items, _ = collect_text(root, args.line_tolerance)
+        items, _, _ = collect_text(root, args.line_tolerance,
+                                   args.conversation_gap, args.flat_ratio,
+                                   args.row_slope)
         return {it["id"]: it for it in items}
 
     a = text_map(args.a)
@@ -677,8 +844,21 @@ def main(argv=None):
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--line-tolerance", type=float, default=DEFAULT_LINE_TOL,
                         metavar="PT",
-                        help="pt tolerance for treating bubbles as co-linear"
-                             " in the layout warnings (default %(default)s)")
+                        help="pt tolerance for one reading row and for the"
+                             " co-linear layout warnings (default %(default)s)")
+    common.add_argument("--conversation-gap", type=float,
+                        default=DEFAULT_CONVO_GAP, metavar="PT",
+                        help="pt distance within which speech bubbles join"
+                             " the same conversation (default %(default)s)")
+    common.add_argument("--flat-ratio", type=float,
+                        default=DEFAULT_FLAT_RATIO, metavar="R",
+                        help="a speech cluster whose vertical span is at"
+                             " most R times its horizontal span reads as"
+                             " one left-to-right row (default %(default)s)")
+    common.add_argument("--row-slope", type=float, default=LINE_SLOPE_TOL,
+                        metavar="S",
+                        help="max dy/dx tilt of a reading row"
+                             " (default %(default)s)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("extract", parents=[common],

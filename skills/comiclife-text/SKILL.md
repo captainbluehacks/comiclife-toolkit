@@ -51,40 +51,64 @@ CTL apply FILE EDITS.json [-o OUT]       apply edits, repack, verify (default OU
 CTL diff A.comiclife B.comiclife         unified text diff (exit 1 if any difference, 0 if none)
 ```
 
-All three commands accept `--line-tolerance PT` (default 10): the absolute
-point tolerance for treating bubbles as one reading line — used both for
-grouping the rows of multi-bubble speech chains (combined with a
-size-relative part, see below) and for the layout warnings. Tune it per
-comic if the defaults misbehave.
+All three commands accept reading-order parameters (tune per comic if the
+defaults misbehave):
+
+- `--line-tolerance PT` (default 10): the vertical-centre tolerance for
+  one reading row (combined with the slope below) and for the co-linear
+  layout warnings.
+- `--conversation-gap PT` (default 350): speech balloons whose bubbles
+  lie this close (nearest centres, transitively) read as one
+  conversation, so their lines interleave in reading order.
+- `--flat-ratio R` (default 0.5): a speech cluster whose vertical span is
+  at most R times its horizontal span reads as one left-to-right row.
+- `--row-slope S` (default 0.13): a reading row may tilt up to dy = S·dx
+  (about 7.5° at the default).
 
 ## Element IDs
 
 `P<page>-<K><n>` — page number (1-based document order), kind letter
 (`B` balloon, `C` caption, `L` lettering), and the 1-based index of that
-element among same-kind elements on the page, in reading order (frame top-to-bottom,
-then left-to-right; ties keep document order). Example: `P5-B4` = 4th balloon
-on page 5. Empty elements are listed as `(empty)` and have IDs too.
+element among same-kind elements on the page, in order of first appearance
+in reading order (see below). Example: `P5-B4` = 4th balloon on page 5.
+Empty elements are listed as `(empty)` and have IDs too.
 
-## Multi-bubble speech chains and reading order
+## Speech reading order and conversations
 
-A `Balloon` element can contain several `Bubble` shapes — a chain of bubbles
-carrying one line of dialogue. The bubble **document order in the file does
-not follow reading order**: Comic Life stores the tail-bearing bubble first,
-so a chain whose tail sits at the end of the speech is stored in reverse.
-Tail data is therefore *not* used to order speech (conversation bubbles each
-carry their own tail, so tails can't anchor a chain at all).
+Speech is read at **bubble level**, not balloon level. A `Balloon` element
+may contain several `Bubble` shapes (a chain of bubbles, one line of
+dialogue), and a panel often carries several balloons in a back-and-forth
+exchange. Bubble document order does *not* follow reading order (Comic
+Life stores the tail-bearing bubble first), and tail data is not used to
+order speech at all — comics are read left-to-right, top-to-bottom from the
+top-left of a panel.
 
-Instead, the runs of a multi-bubble balloon are emitted in comic reading
-order: **rows top-to-bottom, left-to-right within a row**. Two bubbles count
-as one row when the vertical offset of their centres is within the
-effective line tolerance: the larger of `--line-tolerance` and 13% of the
-horizontal offset between the centres (the line joining them may tilt up to
-~7.5° from horizontal). The slope part keeps level-looking rows together
-even with a small absolute tolerance (two bubbles 200pt apart and 15pt
-staggered are still one row), while clearly stepped rows stay separate.
+The ordering works in three steps:
+
+1. **Conversations** — speech balloons whose bubbles lie within
+   `--conversation-gap` of each other (nearest bubble centres, transitively)
+   are read as one conversation, so two speakers' lines interleave in the
+   correct order (e.g. "Thank you…" / "No problem." / "I know it's early." /
+   "How can I help?"). Balloons further apart stay separate units.
+2. **Within a conversation** — a *flat* cluster (vertical centre span at
+   most `--flat-ratio` times the horizontal span) is one left-to-right row:
+   bubbles fanned across a panel read left to right even when the middle
+   bubble sits lowest. Otherwise rows are read top-to-bottom, left-to-right
+   within a row. Two bubbles count as one row when the vertical offset of
+   their centres is within the larger of `--line-tolerance` and
+   `--row-slope` times the horizontal offset (the line joining them may
+   tilt up to ~7.5° at the default slope) — so two bubbles 200pt apart and
+   15pt staggered are still one row, while clearly stepped rows stay
+   separate.
+3. **Across the page** — conversations and captions/lettering are grouped
+   into rows top-to-bottom and read left-to-right within a row.
+
 `extract`, `apply` and `diff` all use the same ordering, so an edits file
 built from the extracted text maps back onto the right runs — line *i* of
-an edit lands in the *i*-th bubble in reading order.
+an element's edit lands in the *i*-th run in reading order. In the text
+report an element's ID may appear in several places when its speech
+interleaves with another balloon's; the JSON `elements` map always carries
+each element's complete line list.
 
 ## Co-linear bubble warnings
 

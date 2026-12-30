@@ -94,6 +94,10 @@ def main():
               "two-line balloon has two separate runs")
         check("The end.\n    [fin]" in out,
               "two-line caption has two separate runs")
+        check("P2-B2  [BALLOON]\n    Conv A one.\n"
+              "  P2-B3  [BALLOON]\n    Conv B one.\n"
+              "  P2-B2  [BALLOON]\n    Conv A two." in out,
+              "two-speaker conversation interleaves in reading order")
         if "P1-C1" in out and "P1-B1" in out:
             check(out.index("P1-C1") < out.index("P1-B1"),
                   "page 1 reading order: top-left caption before top-right balloon")
@@ -117,6 +121,12 @@ def main():
             check(payload.get("elements", {}).get("P2-C1")
                   == ["The end.", "[fin]"],
                   "json P2-C1 carries both runs")
+            check(payload.get("elements", {}).get("P2-B2")
+                  == ["Conv A one.", "Conv A two."],
+                  "json P2-B2 carries both runs in reading order")
+            check(payload.get("elements", {}).get("P2-B3")
+                  == ["Conv B one."],
+                  "json P2-B3 carries its run")
 
         # 2d. multi-bubble speech chain: emitted in reading order (the
         #     fixture stores it in reversed document order, tail bubble first)
@@ -200,6 +210,22 @@ def main():
         check("alpha!\n    beta!\n    gamma!" in p3e,
               "chain edit: line 1 landed in the leftmost bubble")
 
+        # 3c. apply to a conversation cluster: lines map to the right
+        #     bubbles of each balloon despite the interleaved reading order
+        conv_path = tdp / "conv_edits.json"
+        conv_path.write_text(json.dumps(
+            [{"id": "P2-B2", "lines": ["conv A one!", "conv A two!"]}]),
+            encoding="utf-8")
+        edited4 = tdp / "edited4.comiclife"
+        code, out, err = run(["apply", str(orig), str(conv_path),
+                              "-o", str(edited4)])
+        check(code == 0 and "verification OK" in err,
+              "apply to a conversation cluster exits 0 and verifies")
+        code, out, err = run(["extract", str(edited4)])
+        check("conv A one!\n  P2-B3  [BALLOON]\n    Conv B one.\n"
+              "  P2-B2  [BALLOON]\n    conv A two!" in out,
+              "conversation edit: lines mapped to the right bubbles")
+
         # 4. extract the edited file -> expect the new text
         code, out, err = run(["extract", str(edited)])
         check(code == 0, "extract(edited) exits 0")
@@ -254,7 +280,12 @@ def main():
                                    "edits": str(edits_path),
                                    "o": str(edited2),
                                    "line_tolerance":
-                                   ctl.DEFAULT_LINE_TOL})())
+                                   ctl.DEFAULT_LINE_TOL,
+                                   "conversation_gap":
+                                   ctl.DEFAULT_CONVO_GAP,
+                                   "flat_ratio":
+                                   ctl.DEFAULT_FLAT_RATIO,
+                                   "row_slope": ctl.LINE_SLOPE_TOL})())
         finally:
             ctl.read_comiclife = real_read
         errout = errbuf.getvalue()
