@@ -51,10 +51,11 @@ CTL apply FILE EDITS.json [-o OUT]       apply edits, repack, verify (default OU
 CTL diff A.comiclife B.comiclife         unified text diff (exit 1 if any difference, 0 if none)
 ```
 
-All three commands accept `--line-tolerance PT` (default 10): the point
-tolerance for treating bubbles as co-linear. It controls both the line
-grouping used to order multi-bubble speech chains and the co-linear layout
-warnings. Tune it per comic if the defaults misbehave.
+All three commands accept `--line-tolerance PT` (default 10): the absolute
+point tolerance for treating bubbles as one reading line — used both for
+grouping the rows of multi-bubble speech chains (combined with a
+size-relative part, see below) and for the layout warnings. Tune it per
+comic if the defaults misbehave.
 
 ## Element IDs
 
@@ -74,22 +75,35 @@ Tail data is therefore *not* used to order speech (conversation bubbles each
 carry their own tail, so tails can't anchor a chain at all).
 
 Instead, the runs of a multi-bubble balloon are emitted in comic reading
-order: line by line, top to bottom; left to right within a line. Bubbles
-whose vertical centres are within `--line-tolerance` (default 10pt) count as
-one line. `extract`, `apply` and `diff` all use the same ordering, so an
-edits file built from the extracted text maps back onto the right runs —
-line *i* of an edit lands in the *i*-th bubble in reading order.
+order: **rows top-to-bottom, left-to-right within a row**. Two bubbles count
+as one row when the vertical offset of their centres is within the effective
+line tolerance: the larger of `--line-tolerance` and 30% of the smaller
+bubble's height. The size-relative part keeps level-looking rows together
+even with a small absolute tolerance (two 2-line bubbles offset 15pt are
+still one row), while clearly stepped rows stay separate. `extract`,
+`apply` and `diff` all use the same ordering, so an edits file built from
+the extracted text maps back onto the right runs — line *i* of an edit
+lands in the *i*-th bubble in reading order.
 
 ## Co-linear bubble warnings
 
 At the end of an extraction (and in the JSON `warnings` key) the tool lists
-pairs of bubbles from *different* balloons whose vertical centres are within
-the tolerance. Such layout is ambiguous for a human reader — especially in
-two-speaker conversations where dialogue alternates between left and right
-(e.g. "Thank you…" / "No problem." / "I know it's early." / "How can I
-help?"). **Author guidance:** when a conversation alternates between columns,
-offset one bubble's Y position by a few points so the intended order survives
-a pure top-to-bottom read; the warning tells you which pairs to fix.
+layout spots where a human reader could guess the reading order wrong:
+
+- **Different balloons nearly co-linear** — two balloons with bubbles whose
+  vertical centres are within the tolerance. Common in two-speaker
+  conversations where dialogue alternates between left and right (e.g.
+  "Thank you…" / "No problem." / "I know it's early." / "How can I
+  help?"). Fix: offset one bubble's Y position by a few points so the
+  intended order survives a pure top-to-bottom read.
+- **Staggered wide chain** — inside one flat/wide chain, two bubbles are
+  staggered vertically by more than the tolerance but less than half their
+  horizontal offset: the stagger risks a top-to-bottom misread of a
+  left-to-right flow. Fix: align the bubbles on one line, or separate the
+  rows further.
+- **Co-linear pair in a tall chain** — inside one tall chain, two bubbles
+  are nearly on the same horizontal line: risks a left-to-right misread of a
+  top-to-bottom flow. Fix: separate their vertical positions further.
 
 ## Edits file format
 

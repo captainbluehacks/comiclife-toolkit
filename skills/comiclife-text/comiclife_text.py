@@ -39,8 +39,8 @@ INDEX_MEMBER = "index.xml.gz"
 TEXT_KINDS = {"Balloon": "B", "Caption": "C", "Lettering": "L"}
 KIND_NAMES = {"B": "BALLOON", "C": "CAPTION", "L": "LETTERING"}
 
-# Points; bubbles whose vertical centres are within this distance are treated
-# as one reading line (speech-chain ordering + co-linear layout warnings).
+# Points; the co-linear threshold for layout warnings (bubbles whose
+# vertical centres are within this distance count as one reading line).
 DEFAULT_LINE_TOL = 10.0
 
 
@@ -150,33 +150,47 @@ def _balloon_bubbles(el):
     return list(el.iter(CL + "Bubble"))
 
 
-def reading_order_bubbles(bubbles, tol):
-    """Sort Bubble elements in comic reading order.
+# How much of a bubble's height a vertical offset may take up before the
+# bubbles stop counting as one reading row (relative part of the band).
+LINE_REL_TOL = 0.3
 
-    Line by line, top to bottom; within a line, left to right.  Bubbles whose
-    vertical centres are within `tol` points share a line.  Ties keep
-    document order (the sort is stable over the document-ordered input).
-    """
-    decorated = sorted(enumerate(bubbles),
-                       key=lambda p: (_center(p[1])[1], _center(p[1])[0]))
-    lines = []
-    current, ref = [], None
-    for pos, b in decorated:
-        yc = _center(b)[1]
-        if ref is None or abs(yc - ref) > tol:
-            if current:
-                lines.append(current)
-            current = [(pos, b)]
-            ref = yc
+
+def _line_band(row, ib):
+    """Effective vertical tolerance between an accumulated row and a new
+    bubble (see reading_order_bubbles): the larger of the absolute
+    tolerance and a fraction of the smaller bubble's height, so
+    level-looking rows stay together even when the absolute tolerance is
+    small."""
+    h = min(row["h"], ib[1])
+    return max(row["t"], LINE_REL_TOL * h)
+
+
+def reading_order_bubbles(bubbles, tol=DEFAULT_LINE_TOL):
+    """Sort Bubble elements in comic reading order: rows top to bottom,
+    left to right within a row.
+
+    Two bubbles share a row when the vertical offset between their centres
+    is within the effective band for the pair (see _line_band).  Ties keep
+    document order (stable)."""
+    info = []
+    for b in bubbles:
+        r = _frame_rect(b)
+        info.append((_center(b), r[3] if r else 0.0, tol))
+    rows = []
+    for pos, ib in sorted(enumerate(info),
+                          key=lambda p: (p[1][0][1], p[1][0][0])):
+        (cx, cy), h, t = ib
+        if rows and abs(cy - rows[-1]["y"]) <= _line_band(rows[-1], ib):
+            row = rows[-1]
+            row["items"].append((pos, cx))
+            row["y"] = (row["y"] * (len(row["items"]) - 1) + cy) / len(row["items"])
+            row["h"] = min(row["h"], h)
         else:
-            current.append((pos, b))
-            ref = (ref * (len(current) - 1) + yc) / len(current)
-    if current:
-        lines.append(current)
+            rows.append({"y": cy, "h": h, "t": t, "items": [(pos, cx)]})
     ordered = []
-    for line in lines:
-        line.sort(key=lambda p: _center(p[1])[0])
-        ordered.extend(b for _, b in line)
+    for row in rows:
+        row["items"].sort(key=lambda p: p[1])
+        ordered.extend(bubbles[pos] for pos, _ in row["items"])
     return ordered
 
 
@@ -232,8 +246,19 @@ def _bubble_centers(el):
 
 
 def co_linear_warnings(pageno, page_items, tol):
-    """Pairs of balloons (different elements) with bubbles nearly on the same
-    horizontal line -- an ambiguous reading order for a human reader."""
+    """Layout warnings for a page's balloons -- spots where a human reader
+    could guess the reading order wrong:
+
+    - "co-linear": two different balloons with bubbles nearly on the same
+      horizontal line (within `tol` points).
+    - "chain-stagger": within one flat/wide speech chain, two bubbles are
+      staggered vertically by more than `tol` but less than half their
+      horizontal offset -- the stagger risks a top-to-bottom misread of a
+      left-to-right flow.
+    - "chain-collinear": within one tall speech chain, two bubbles are
+      nearly on the same horizontal line -- risks a left-to-right misread of
+      a top-to-bottom flow.
+    """
     balloons = [it for it in page_items if it["kind"] == "B"]
     out = []
     for i in range(len(balloons)):
@@ -245,8 +270,30 @@ def co_linear_warnings(pageno, page_items, tol):
                     if dy <= tol and (best is None or dy < best):
                         best = dy
             if best is not None:
-                out.append({"page": pageno, "a": balloons[i]["id"],
-                            "b": balloons[j]["id"], "dy": round(best, 1)})
+                out.append({"page": pageno, "kind": "co-linear",
+                            "a": balloons[i]["id"], "b": balloons[j]["id"],
+                            "dy": round(best, 1)})
+    for it in balloons:
+        bubbles = _balloon_bubbles(it["element"])
+        if len(bubbles) < 2:
+            continue
+        centers = [_center(b) for b in bubbles]
+        width = max(c[0] for c in centers) - min(c[0] for c in centers)
+        height = max(c[1] for c in centers) - min(c[1] for c in centers)
+        for i in range(len(bubbles)):
+            for j in range(i + 1, len(bubbles)):
+                dx = abs(centers[i][0] - centers[j][0])
+                dy = abs(centers[i][1] - centers[j][1])
+                if width >= height:
+                    if tol < dy <= 0.5 * dx:
+                        out.append({"page": pageno, "kind": "chain-stagger",
+                                    "id": it["id"],
+                                    "dx": round(dx, 1), "dy": round(dy, 1)})
+                else:
+                    if dy < 0.5 * dx:
+                        out.append({"page": pageno, "kind": "chain-collinear",
+                                    "id": it["id"],
+                                    "dx": round(dx, 1), "dy": round(dy, 1)})
     return out
 
 
@@ -417,8 +464,8 @@ def cmd_extract(args):
                   n_lines))
     out.append("# IDs: P<page>-<K><n> (B=balloon, C=caption, L=lettering),")
     out.append("# reading order (top-to-bottom, left-to-right) within each page.")
-    out.append("# Multi-bubble speech chains are emitted in reading order, line")
-    out.append("# by line, left to right (tolerance %.1fpt)." % args.line_tolerance)
+    out.append("# Multi-bubble speech chains are emitted in reading order:")
+    out.append("# rows top-to-bottom, left-to-right within a row.")
     out.append("# Each line is one text run; use the IDs in an edits file to")
     out.append("# replace the lines of that element.")
     out.append("")
@@ -438,10 +485,23 @@ def cmd_extract(args):
     out.append("# Co-linear bubble warnings (tolerance %.1fpt):" % args.line_tolerance)
     if warnings:
         for w in warnings:
-            out.append("#   P%d: %s vs %s (dy=%.1fpt): bubbles are nearly on the"
-                       " same line - consider offsetting one bubble's Y slightly"
-                       " so the reading order is unambiguous"
-                       % (w["page"], w["a"], w["b"], w["dy"]))
+            if w["kind"] == "co-linear":
+                out.append("#   P%d: %s vs %s (dy=%.1fpt): bubbles are nearly on"
+                           " the same line - consider offsetting one bubble's"
+                           " Y slightly so the reading order is unambiguous"
+                           % (w["page"], w["a"], w["b"], w["dy"]))
+            elif w["kind"] == "chain-stagger":
+                out.append("#   P%d: %s (speech chain): two bubbles are"
+                           " staggered %.1fpt vertically across a left-to-right"
+                           " flow - align them on one line (or separate the"
+                           " rows further) so the reading order is unambiguous"
+                           % (w["page"], w["id"], w["dy"]))
+            else:
+                out.append("#   P%d: %s (speech chain): two bubbles are nearly"
+                           " on the same line within a top-to-bottom flow -"
+                           " separate their vertical positions so the reading"
+                           " order is unambiguous"
+                           % (w["page"], w["id"]))
     else:
         out.append("#   none")
 
@@ -625,10 +685,8 @@ def main(argv=None):
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--line-tolerance", type=float, default=DEFAULT_LINE_TOL,
                         metavar="PT",
-                        help="pt tolerance for co-linear bubbles: reading-order"
-                             " line grouping of multi-bubble speech chains and"
-                             " the co-linear layout warnings (default"
-                             " %(default)s)")
+                        help="pt tolerance for treating bubbles as co-linear"
+                             " in the layout warnings (default %(default)s)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("extract", parents=[common],

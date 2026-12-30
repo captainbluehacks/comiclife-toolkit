@@ -8,7 +8,7 @@ An LLM toolkit for working with plasq **Comic Life** documents. It round-trips t
 
 A `.comiclife` file is an 8-byte header plus a tar archive; the document model lives in a gzip-compressed `index.xml.gz`, and text sits in `pq:tspan` runs (one run per line). The toolkit:
 
-- **`extract`** — dumps every balloon, caption and lettering run as labelled, stably-ID'd text (and optional JSON). Multi-bubble speech chains are emitted in comic reading order (left-to-right, top-to-bottom, `--line-tolerance` PT), and near co-linear bubbles from different balloons are flagged as reading-order warnings.
+- **`extract`** — dumps every balloon, caption and lettering run as labelled, stably-ID'd text (and optional JSON). Multi-bubble speech chains are emitted in comic reading order (rows top-to-bottom, left-to-right within a row, with a size-aware line tolerance), and layout spots that could confuse a reader's reading order (near co-linear bubbles, staggered or co-linear pairs inside chains) are flagged as warnings; `--line-tolerance` PT (default 10) tunes the co-linear tests.
 - **`apply`** — applies a JSON edit list, repacks the file, and verifies the result (identical member order, every other member byte-identical, every edit confirmed).
 - **`diff`** — shows a unified text diff between two versions.
 

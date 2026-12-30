@@ -124,12 +124,24 @@ def main():
         p3 = out[out.index("=== Page 3 ==="):]
         check("Alpha line.\n    Beta line.\n    Gamma line." in p3,
               "speech chain emitted left-to-right, not in document order")
+        check("First thought.\n    Second thought." in p3,
+              "wide chain staggered 20pt (beyond the 10pt tolerance, within"
+              " the size-relative band) still reads left-to-right")
+        check("First step.\n    Second step.\n    Third step." in p3,
+              "tall chain with stagger beyond the size-relative band reads"
+              " top-to-bottom")
         check("Co-linear bubble warnings" in out,
               "extract ends with a co-linear warning section")
         warn = out[out.index("# Co-linear bubble warnings"):]
         check("P3-B2 vs P3-B3" in warn, "near co-linear pair (dy=4pt) flagged")
         check("P3-B4" not in warn,
               "vertically separated balloon is not flagged")
+        check("P3-B5 (speech chain)" in warn,
+              "staggered wide chain earns a chain-stagger hint")
+        check("P3-B6 (speech chain)" in warn,
+              "nearly co-linear pair in a tall chain earns a hint")
+        check("P3-B1 (speech chain)" not in warn,
+              "flat chain earns no chain hint")
         check("\"warnings\"" in jpath.read_text(encoding="utf-8"),
               "json carries the warnings list")
         code, out2, err = run(["extract", str(orig), "--line-tolerance", "1"])

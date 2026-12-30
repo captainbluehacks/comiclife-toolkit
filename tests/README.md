@@ -21,9 +21,14 @@ Requires Python 3.8+ (standard library only). Exits 0 on success, 1 on failure.
 - A multi-bubble speech chain stored in **reversed document order** (as Comic
   Life writes it): extracted left-to-right in reading order, and edited back
   with `apply` lines landing in the right bubbles.
-- Co-linear bubble warnings (near-same-line bubbles from different balloons
-  are flagged; vertically separated ones are not) and the `--line-tolerance`
-  option suppressing a warning when tightened.
+- Chain row ordering: a wide chain staggered vertically beyond the absolute
+  tolerance still reads left-to-right when the stagger is within the
+  size-relative band; a chain whose stagger exceeds the band reads
+  top-to-bottom.
+- Layout warnings: near-same-line bubbles from different balloons are
+  flagged (vertically separated ones are not); a staggered wide chain and a
+  co-linear pair inside a tall chain each earn a within-chain hint (a flat
+  chain earns none); `--line-tolerance` tightens the co-linear tests.
 - A plain-string lettering (real CL3 stores lettering text as `pq:string`, not
   `pq:tspan`), which the tool treats as empty — and editing it to fill it.
 - Edits that replace lines, append lines, remove lines, and fill an empty element.

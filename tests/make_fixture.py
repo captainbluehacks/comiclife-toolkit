@@ -337,6 +337,23 @@ def main(argv):
                         ["Second speaker."], oid))
     add(a3, balloon_xml(oid(), p3, style, 10, 320, 110, 40,
                         ["Lower balloon."], oid))
+    # A wide two-bubble chain staggered 20pt vertically: more than the
+    # default 10pt tolerance, but within the size-relative band (30% of the
+    # 100pt bubble height), so it is one reading row and still reads
+    # left-to-right; the stagger earns a chain-stagger layout warning.
+    add(a3, chain_balloon_xml(
+        oid(), p3, style, oid,
+        [(300, 440, 150, 100, ["Second thought."]),
+         (10, 420, 150, 100, ["First thought."])]))
+    # A tall three-bubble chain: the first two bubbles are staggered 20pt,
+    # beyond the size-relative band for 50pt bubbles (15pt), so they are
+    # separate rows and the chain reads top-to-bottom; the near co-linear
+    # pair earns a chain-collinear layout warning.
+    add(a3, chain_balloon_xml(
+        oid(), p3, style, oid,
+        [(10, 740, 150, 50, ["Third step."]),
+         (120, 580, 150, 50, ["Second step."]),
+         (10, 560, 150, 50, ["First step."])]))
 
     data = repack(header, members, serialize_index(root))
     os.makedirs(os.path.dirname(out), exist_ok=True)
