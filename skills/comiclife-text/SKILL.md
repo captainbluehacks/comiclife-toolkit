@@ -51,6 +51,11 @@ CTL apply FILE EDITS.json [-o OUT]       apply edits, repack, verify (default OU
 CTL diff A.comiclife B.comiclife         unified text diff (exit 1 if any difference, 0 if none)
 ```
 
+All three commands accept `--line-tolerance PT` (default 10): the point
+tolerance for treating bubbles as co-linear. It controls both the line
+grouping used to order multi-bubble speech chains and the co-linear layout
+warnings. Tune it per comic if the defaults misbehave.
+
 ## Element IDs
 
 `P<page>-<K><n>` — page number (1-based document order), kind letter
@@ -58,6 +63,33 @@ CTL diff A.comiclife B.comiclife         unified text diff (exit 1 if any differ
 element among same-kind elements on the page, in reading order (frame top-to-bottom,
 then left-to-right; ties keep document order). Example: `P5-B4` = 4th balloon
 on page 5. Empty elements are listed as `(empty)` and have IDs too.
+
+## Multi-bubble speech chains and reading order
+
+A `Balloon` element can contain several `Bubble` shapes — a chain of bubbles
+carrying one line of dialogue. The bubble **document order in the file does
+not follow reading order**: Comic Life stores the tail-bearing bubble first,
+so a chain whose tail sits at the end of the speech is stored in reverse.
+Tail data is therefore *not* used to order speech (conversation bubbles each
+carry their own tail, so tails can't anchor a chain at all).
+
+Instead, the runs of a multi-bubble balloon are emitted in comic reading
+order: line by line, top to bottom; left to right within a line. Bubbles
+whose vertical centres are within `--line-tolerance` (default 10pt) count as
+one line. `extract`, `apply` and `diff` all use the same ordering, so an
+edits file built from the extracted text maps back onto the right runs —
+line *i* of an edit lands in the *i*-th bubble in reading order.
+
+## Co-linear bubble warnings
+
+At the end of an extraction (and in the JSON `warnings` key) the tool lists
+pairs of bubbles from *different* balloons whose vertical centres are within
+the tolerance. Such layout is ambiguous for a human reader — especially in
+two-speaker conversations where dialogue alternates between left and right
+(e.g. "Thank you…" / "No problem." / "I know it's early." / "How can I
+help?"). **Author guidance:** when a conversation alternates between columns,
+offset one bubble's Y position by a few points so the intended order survives
+a pure top-to-bottom read; the warning tells you which pairs to fix.
 
 ## Edits file format
 

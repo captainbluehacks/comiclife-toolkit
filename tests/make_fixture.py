@@ -159,6 +159,41 @@ def bubble_block(oid, master, page, style, x, y, w, h, lines, image):
          _num(0, "i"), _num(0, "f"), _c(0))
 
 
+def chain_balloon_xml(oid, page, style, alloc, specs):
+    # A Balloon containing several Bubble children (a speech chain).
+    # specs: list of (x, y, w, h, lines) in DOCUMENT order.  Comic Life stores
+    # the tail-bearing bubble first, so real files often carry this in reverse
+    # reading order -- the fixture does the same on purpose.
+    parts = [
+        '<cl:Balloon ' + NS + 'pqa:oid="%s">' % oid,
+        "<cl:lock>%s</cl:lock>" % _c(0),
+        "<cl:angle>%s</cl:angle>" % _c(0),
+        "<cl:clipToFrame>%s</cl:clipToFrame>" % _c(0),
+        "<cl:elements><pq:array>",
+    ]
+    xs = [s[0] for s in specs]
+    ys = [s[1] for s in specs]
+    xe = [s[0] + s[2] for s in specs]
+    ye = [s[1] + s[3] for s in specs]
+    for (x, y, w, h, lines) in specs:
+        parts.append(bubble_block(alloc(), oid, page, style, x, y, w, h,
+                                  lines, alloc()))
+    parts.append(tail_block(alloc(), alloc(), oid, page, style,
+                            specs[0][0], specs[0][1], 30, 30))
+    parts += [
+        "</pq:array></cl:elements>",
+        '<cl:frame><pq:rect pqa:x="%s" pqa:y="%s" pqa:w="%s" pqa:h="%s"/>'
+        '</cl:frame>' % (min(xs), min(ys), max(xe) - min(xs), max(ye) - min(ys)),
+        '<cl:page><pq:object-ref pqa:oid="%s"/></cl:page>' % page,
+        "<cl:panel/><cl:group/>",
+        '<cl:style><pq:object-ref pqa:oid="%s"/></cl:style>' % style,
+        '<cl:styleOverrides><pq:property-map pqa:version="3"/></cl:styleOverrides>',
+        "<cl:type>%s</cl:type>" % _num(0, "i"),
+        "</cl:Balloon>",
+    ]
+    return "".join(parts)
+
+
 def tail_block(oid, node, master, page, style, x, y, w, h):
     pt = '<pq:point pqa:x="0" pqa:y="0"/>'
     return (
@@ -261,9 +296,21 @@ def main(argv):
     def add(arr, xml_str):
         arr.append(ET.fromstring(xml_str))
 
-    p1, p2 = page1.get(PQA + "oid"), page2.get(PQA + "oid")
+    # Make it three pages: append a second clone for the speech-chain tests.
+    page3 = copy.deepcopy(page1)
+    page3.set(PQA + "oid", oid())
+    ref3 = page3.find(CL + "page")
+    if ref3 is not None:
+        obj3 = ref3.find(PQ + "object-ref")
+        if obj3 is not None:
+            obj3.set(PQA + "oid", page3.get(PQA + "oid"))
+    pages_arr.append(page3)
+
+    p1, p2, p3 = (page1.get(PQA + "oid"), page2.get(PQA + "oid"),
+                  page3.get(PQA + "oid"))
     a1 = element_array(page1)
     a2 = element_array(page2)
+    a3 = element_array(page3)
 
     # Page 1: caption (top-left), balloon (top-right), empty lettering (bottom).
     add(a1, caption_xml(oid(), p1, style, 10, 0, 190, 20, ["Chapter One."]))
@@ -275,6 +322,21 @@ def main(argv):
                         ["Not if you are here."], oid))
     add(a2, lettering_xml(oid(), p2, style, 10, 100, 190, 20, "SFX"))
     add(a2, caption_xml(oid(), p2, style, 10, 200, 190, 40, ["The end.", "[fin]"]))
+    # Page 3: a three-bubble speech chain stored in REVERSED document order
+    # (tail bubble first, as Comic Life writes it); reading order is
+    # left to right.  Plus a near co-linear pair (dy=4pt -> warning) and a
+    # clearly lower balloon (no warning).
+    add(a3, chain_balloon_xml(
+        oid(), p3, style, oid,
+        [(390, 0, 110, 60, ["Gamma line."]),
+         (200, 0, 110, 60, ["Beta line."]),
+         (10, 0, 110, 60, ["Alpha line."])]))
+    add(a3, balloon_xml(oid(), p3, style, 10, 150, 110, 40,
+                        ["First speaker."], oid))
+    add(a3, balloon_xml(oid(), p3, style, 400, 154, 110, 40,
+                        ["Second speaker."], oid))
+    add(a3, balloon_xml(oid(), p3, style, 10, 320, 110, 40,
+                        ["Lower balloon."], oid))
 
     data = repack(header, members, serialize_index(root))
     os.makedirs(os.path.dirname(out), exist_ok=True)

@@ -39,6 +39,10 @@ INDEX_MEMBER = "index.xml.gz"
 TEXT_KINDS = {"Balloon": "B", "Caption": "C", "Lettering": "L"}
 KIND_NAMES = {"B": "BALLOON", "C": "CAPTION", "L": "LETTERING"}
 
+# Points; bubbles whose vertical centres are within this distance are treated
+# as one reading line (speech-chain ordering + co-linear layout warnings).
+DEFAULT_LINE_TOL = 10.0
+
 
 # ---------------------------------------------------------------------------
 # Reading / parsing
@@ -120,6 +124,62 @@ def frame_key(el):
     return (float("inf"), float("inf"))
 
 
+def _frame_rect(el):
+    f = el.find(CL + "frame")
+    if f is None:
+        return None
+    r = f.find(PQ + "rect")
+    if r is None:
+        return None
+    try:
+        return (float(r.get(PQA + "x")), float(r.get(PQA + "y")),
+                float(r.get(PQA + "w")), float(r.get(PQA + "h")))
+    except (TypeError, ValueError):
+        return None
+
+
+def _center(el):
+    r = _frame_rect(el)
+    if r is None:
+        return (0.0, 0.0)
+    return (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)
+
+
+def _balloon_bubbles(el):
+    """The cl:Bubble children of a cl:Balloon (its visible bubble shapes)."""
+    return list(el.iter(CL + "Bubble"))
+
+
+def reading_order_bubbles(bubbles, tol):
+    """Sort Bubble elements in comic reading order.
+
+    Line by line, top to bottom; within a line, left to right.  Bubbles whose
+    vertical centres are within `tol` points share a line.  Ties keep
+    document order (the sort is stable over the document-ordered input).
+    """
+    decorated = sorted(enumerate(bubbles),
+                       key=lambda p: (_center(p[1])[1], _center(p[1])[0]))
+    lines = []
+    current, ref = [], None
+    for pos, b in decorated:
+        yc = _center(b)[1]
+        if ref is None or abs(yc - ref) > tol:
+            if current:
+                lines.append(current)
+            current = [(pos, b)]
+            ref = yc
+        else:
+            current.append((pos, b))
+            ref = (ref * (len(current) - 1) + yc) / len(current)
+    if current:
+        lines.append(current)
+    ordered = []
+    for line in lines:
+        line.sort(key=lambda p: _center(p[1])[0])
+        ordered.extend(b for _, b in line)
+    return ordered
+
+
 def gather_text_elements(children):
     """Return text elements among `children` (recursing into containers),
     in document order."""
@@ -141,13 +201,67 @@ def get_pages(root):
     return list(arr) if arr is not None else []
 
 
-def collect_text(root):
-    """Walk cl:pages (NOT templatePages) and return a list of dicts, in
-    page order then reading order (frame y, then x; ties keep document order).
+def _text_item(pageno, letter, index, el, line_tol):
+    """Build one collected item.  For a multi-bubble speech chain the runs
+    are flattened in reading order (see reading_order_bubbles); the item
+    remembers that tspan order so `apply` maps edit lines back correctly."""
+    bubbles = _balloon_bubbles(el) if letter == "B" else []
+    tspans_doc = list(el.iter(PQ + "tspan"))
+    tspans = tspans_doc
+    if len(bubbles) > 1:
+        tspans_ro = []
+        for b in reading_order_bubbles(bubbles, line_tol):
+            tspans_ro.extend(t for t in b.iter(PQ + "tspan"))
+        if len(tspans_ro) == len(tspans_doc):
+            tspans = tspans_ro
+    return {
+        "id": "P%d-%s%d" % (pageno, letter, index),
+        "page": pageno,
+        "kind": letter,
+        "element": el,
+        "lines": [tspan_text(t) for t in tspans],
+        "tspans": tspans,
+    }
 
-    Each item: {"id", "page", "kind" (B/C/L), "element", "lines"}.
+
+def _bubble_centers(el):
+    bubbles = _balloon_bubbles(el)
+    if bubbles:
+        return [_center(b) for b in bubbles]
+    return [_center(el)]
+
+
+def co_linear_warnings(pageno, page_items, tol):
+    """Pairs of balloons (different elements) with bubbles nearly on the same
+    horizontal line -- an ambiguous reading order for a human reader."""
+    balloons = [it for it in page_items if it["kind"] == "B"]
+    out = []
+    for i in range(len(balloons)):
+        for j in range(i + 1, len(balloons)):
+            best = None
+            for _, y1 in _bubble_centers(balloons[i]["element"]):
+                for _, y2 in _bubble_centers(balloons[j]["element"]):
+                    dy = abs(y1 - y2)
+                    if dy <= tol and (best is None or dy < best):
+                        best = dy
+            if best is not None:
+                out.append({"page": pageno, "a": balloons[i]["id"],
+                            "b": balloons[j]["id"], "dy": round(best, 1)})
+    return out
+
+
+def collect_text(root, line_tol=DEFAULT_LINE_TOL):
+    """Walk cl:pages (NOT templatePages) and return (items, warnings).
+
+    Items are in page order then reading order (frame y, then x; ties keep
+    document order).  Each item: {"id", "page", "kind" (B/C/L), "element",
+    "lines", "tspans"} where "lines"/"tspans" follow reading order for
+    multi-bubble speech chains (see reading_order_bubbles).
+
+    warnings: co-linear balloon pairs per page (see co_linear_warnings).
     """
     items = []
+    warnings = []
     pages = get_pages(root)
     for pageno, page in enumerate(pages, 1):
         found = []
@@ -159,17 +273,14 @@ def collect_text(root):
         texts = gather_text_elements(found)
         texts.sort(key=frame_key)  # stable: ties keep document order
         seq = {}
+        page_items = []
         for el in texts:
             letter = TEXT_KINDS[local_tag(el)]
             seq[letter] = seq.get(letter, 0) + 1
-            items.append({
-                "id": "P%d-%s%d" % (pageno, letter, seq[letter]),
-                "page": pageno,
-                "kind": letter,
-                "element": el,
-                "lines": [tspan_text(t) for t in el.iter(PQ + "tspan")],
-            })
-    return items
+            page_items.append(_text_item(pageno, letter, seq[letter], el, line_tol))
+        items.extend(page_items)
+        warnings.extend(co_linear_warnings(pageno, page_items, line_tol))
+    return items, warnings
 
 
 # ---------------------------------------------------------------------------
@@ -197,9 +308,15 @@ def get_text_parent(element, pmap):
     return ET.SubElement(string, PQ + "text")
 
 
-def apply_edits(root, edits):
-    """Apply edits in place. Returns list of (id, old_lines, new_lines)."""
-    items = {it["id"]: it for it in collect_text(root)}
+def apply_edits(root, edits, line_tol=DEFAULT_LINE_TOL):
+    """Apply edits in place. Returns list of (id, old_lines, new_lines).
+
+    Edit lines are consumed in the element's reading order (see
+    collect_text), so an edits file built from `extract` output maps back
+    onto the right runs, including reversed speech chains.
+    """
+    items, _ = collect_text(root, line_tol)
+    items = {it["id"]: it for it in items}
     pmap = tspan_parent_map(root)
     changed = []
     for edit in edits:
@@ -210,10 +327,10 @@ def apply_edits(root, edits):
         el = it["element"]
         old_lines = it["lines"]
         lines = edit["lines"]
-        tspans = list(el.iter(PQ + "tspan"))
-        parent = get_text_parent(el, pmap)
+        tspans = list(it["tspans"])
         if lines and not tspans:
             # No existing runs: create bare tspans (default formatting).
+            parent = get_text_parent(el, pmap)
             for line in lines:
                 t = ET.SubElement(parent, PQ + "tspan")
                 set_tspan_text(t, line)
@@ -230,6 +347,9 @@ def apply_edits(root, edits):
                 template = tspans[-1]
                 nt = copy.deepcopy(template)
                 set_tspan_text(nt, line)
+                parent = pmap.get(template)
+                if parent is None:
+                    parent = get_text_parent(el, pmap)
                 parent.append(nt)
                 pmap[nt] = parent
         it["lines"] = list(lines)
@@ -279,7 +399,7 @@ def repack(header, members, new_index_xml):
 def cmd_extract(args):
     header, members = read_comiclife(args.file)
     root = parse_index(get_index_bytes(header, members))
-    items = collect_text(root)
+    items, warnings = collect_text(root, args.line_tolerance)
     n_pages = len(get_pages(root))
     counts = {}
     for it in items:
@@ -297,6 +417,8 @@ def cmd_extract(args):
                   n_lines))
     out.append("# IDs: P<page>-<K><n> (B=balloon, C=caption, L=lettering),")
     out.append("# reading order (top-to-bottom, left-to-right) within each page.")
+    out.append("# Multi-bubble speech chains are emitted in reading order, line")
+    out.append("# by line, left to right (tolerance %.1fpt)." % args.line_tolerance)
     out.append("# Each line is one text run; use the IDs in an edits file to")
     out.append("# replace the lines of that element.")
     out.append("")
@@ -312,6 +434,17 @@ def cmd_extract(args):
         else:
             out.append("  %s  [%s]  (empty)" % (it["id"], KIND_NAMES[it["kind"]]))
 
+    out.append("")
+    out.append("# Co-linear bubble warnings (tolerance %.1fpt):" % args.line_tolerance)
+    if warnings:
+        for w in warnings:
+            out.append("#   P%d: %s vs %s (dy=%.1fpt): bubbles are nearly on the"
+                       " same line - consider offsetting one bubble's Y slightly"
+                       " so the reading order is unambiguous"
+                       % (w["page"], w["a"], w["b"], w["dy"]))
+    else:
+        out.append("#   none")
+
     text = "\n".join(out) + "\n"
     if args.o:
         with open(args.o, "w", encoding="utf-8", newline="\n") as f:
@@ -325,6 +458,7 @@ def cmd_extract(args):
             "file": os.path.basename(args.file),
             "pages": n_pages,
             "elements": {it["id"]: it["lines"] for it in items},
+            "warnings": warnings,
         }
         with open(args.json, "w", encoding="utf-8", newline="\n") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
@@ -366,7 +500,8 @@ def load_edits(path):
 def cmd_apply(args):
     header, members = read_comiclife(args.file)
     root = parse_index(get_index_bytes(header, members))
-    orig_items = {it["id"]: it for it in collect_text(root)}
+    items, _ = collect_text(root, args.line_tolerance)
+    orig_items = {it["id"]: it for it in items}
 
     edits = load_edits(args.edits)
     unknown = [e["id"] for e in edits if e["id"] not in orig_items]
@@ -385,7 +520,7 @@ def cmd_apply(args):
                          % ", ".join(dupes))
         return 2
 
-    changed = apply_edits(root, edits)
+    changed = apply_edits(root, edits, args.line_tolerance)
     new_xml = serialize_index(root)
     new_bytes = repack(header, members, new_xml)
 
@@ -417,7 +552,8 @@ def cmd_apply(args):
                                  "(data or metadata)\n" % i1.name)
                 ok = False
     new_root = parse_index(get_index_bytes(h2, m2))
-    new_items = {it["id"]: it for it in collect_text(new_root)}
+    new_items, _ = collect_text(new_root, args.line_tolerance)
+    new_items = {it["id"]: it for it in new_items}
     expected = {tid: new_lines for tid, _, new_lines in changed}
     if set(new_items) != set(orig_items):
         sys.stderr.write("verification FAILED: element ID set changed\n")
@@ -443,7 +579,8 @@ def cmd_diff(args):
     def text_map(path):
         header, members = read_comiclife(path)
         root = parse_index(get_index_bytes(header, members))
-        return {it["id"]: it for it in collect_text(root)}
+        items, _ = collect_text(root, args.line_tolerance)
+        return {it["id"]: it for it in items}
 
     a = text_map(args.a)
     b = text_map(args.b)
@@ -485,21 +622,31 @@ def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="comiclife_text.py",
         description="Extract, edit and repack Comic Life (.comiclife) text.")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--line-tolerance", type=float, default=DEFAULT_LINE_TOL,
+                        metavar="PT",
+                        help="pt tolerance for co-linear bubbles: reading-order"
+                             " line grouping of multi-bubble speech chains and"
+                             " the co-linear layout warnings (default"
+                             " %(default)s)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("extract", help="dump labelled, ID'd bubble text")
+    p = sub.add_parser("extract", parents=[common],
+                       help="dump labelled, ID'd bubble text")
     p.add_argument("file", help="path to a .comiclife file")
     p.add_argument("-o", help="write the text report to this file (default: stdout)")
     p.add_argument("--json", help="also write {id: [lines]} JSON to this file")
     p.set_defaults(func=cmd_extract)
 
-    p = sub.add_parser("apply", help="apply JSON edits and repack")
+    p = sub.add_parser("apply", parents=[common],
+                       help="apply JSON edits and repack")
     p.add_argument("file", help="path to a .comiclife file")
     p.add_argument("edits", help="JSON edits file (list of {id, lines})")
     p.add_argument("-o", help="output path (default: <input>_edited.comiclife)")
     p.set_defaults(func=cmd_apply)
 
-    p = sub.add_parser("diff", help="text-only diff between two .comiclife files")
+    p = sub.add_parser("diff", parents=[common],
+                       help="text-only diff between two .comiclife files")
     p.add_argument("a", help="first .comiclife file")
     p.add_argument("b", help="second .comiclife file")
     p.set_defaults(func=cmd_diff)

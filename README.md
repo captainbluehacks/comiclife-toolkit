@@ -8,7 +8,7 @@ An LLM toolkit for working with plasq **Comic Life** documents. It round-trips t
 
 A `.comiclife` file is an 8-byte header plus a tar archive; the document model lives in a gzip-compressed `index.xml.gz`, and text sits in `pq:tspan` runs (one run per line). The toolkit:
 
-- **`extract`** — dumps every balloon, caption and lettering run as labelled, stably-ID'd text (and optional JSON).
+- **`extract`** — dumps every balloon, caption and lettering run as labelled, stably-ID'd text (and optional JSON). Multi-bubble speech chains are emitted in comic reading order (left-to-right, top-to-bottom, `--line-tolerance` PT), and near co-linear bubbles from different balloons are flagged as reading-order warnings.
 - **`apply`** — applies a JSON edit list, repacks the file, and verifies the result (identical member order, every other member byte-identical, every edit confirmed).
 - **`diff`** — shows a unified text diff between two versions.
 
@@ -65,7 +65,7 @@ comiclife-toolkit/
 │   ├── README.md
 │   └── fixtures/
 │       ├── template.comiclife    # real blank CL3 scaffold the fixture is built on
-│       └── sample.comiclife      # generated: a valid two-page file that opens in Comic Life
+│       └── sample.comiclife      # generated: a valid three-page file that opens in Comic Life
 └── skills/
     └── comiclife-text/
         ├── SKILL.md

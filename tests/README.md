@@ -17,7 +17,13 @@ Requires Python 3.8+ (standard library only). Exits 0 on success, 1 on failure.
 ## What it covers
 
 - Stable element IDs and reading order (top-to-bottom, then left-to-right).
-- Multi-run balloons and captions, plus a two-page document.
+- Multi-run balloons and captions, plus a three-page document.
+- A multi-bubble speech chain stored in **reversed document order** (as Comic
+  Life writes it): extracted left-to-right in reading order, and edited back
+  with `apply` lines landing in the right bubbles.
+- Co-linear bubble warnings (near-same-line bubbles from different balloons
+  are flagged; vertically separated ones are not) and the `--line-tolerance`
+  option suppressing a warning when tightened.
 - A plain-string lettering (real CL3 stores lettering text as `pq:string`, not
   `pq:tspan`), which the tool treats as empty — and editing it to fill it.
 - Edits that replace lines, append lines, remove lines, and fill an empty element.
@@ -43,9 +49,10 @@ schema-faithful balloons, captions and lettering elements (real element
 structure, real attribute names, unique object IDs and object-refs pointing at
 the real page and style).
 
-`fixtures/sample.comiclife` is the committed result; it is a two-page document
-you can open directly in Comic Life to sanity-check the format. Regenerate it
-with:
+`fixtures/sample.comiclife` is the committed result; it is a three-page
+document you can open directly in Comic Life to sanity-check the format
+(page 3 carries the reversed speech chain and the co-linear test pair).
+Regenerate it with:
 
 ```bash
 python tests/make_fixture.py tests/fixtures/sample.comiclife

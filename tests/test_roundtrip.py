@@ -89,7 +89,7 @@ def main():
                        "Hello world.", "Second line.", "Chapter One.",
                        "Not if you are here.", "[fin]", "(empty)"]:
             check(needle in out, "extract shows %r" % needle)
-        check("# Pages:    2" in out, "extract reports 2 pages")
+        check("# Pages:    3" in out, "extract reports 3 pages")
         check("Hello world.\n    Second line." in out,
               "two-line balloon has two separate runs")
         check("The end.\n    [fin]" in out,
@@ -110,13 +110,33 @@ def main():
         check(code == 0, "extract --json exits 0")
         if jpath.is_file():
             payload = json.loads(jpath.read_text(encoding="utf-8"))
-            check(payload.get("pages") == 2, "json reports 2 pages")
+            check(payload.get("pages") == 3, "json reports 3 pages")
             check(payload.get("elements", {}).get("P1-B1")
                   == ["Hello world.", "Second line."],
                   "json P1-B1 carries both runs")
             check(payload.get("elements", {}).get("P2-C1")
                   == ["The end.", "[fin]"],
                   "json P2-C1 carries both runs")
+
+        # 2d. multi-bubble speech chain: emitted in reading order (the
+        #     fixture stores it in reversed document order, tail bubble first)
+        check("P3-B1" in out, "extract shows the speech chain P3-B1")
+        p3 = out[out.index("=== Page 3 ==="):]
+        check("Alpha line.\n    Beta line.\n    Gamma line." in p3,
+              "speech chain emitted left-to-right, not in document order")
+        check("Co-linear bubble warnings" in out,
+              "extract ends with a co-linear warning section")
+        warn = out[out.index("# Co-linear bubble warnings"):]
+        check("P3-B2 vs P3-B3" in warn, "near co-linear pair (dy=4pt) flagged")
+        check("P3-B4" not in warn,
+              "vertically separated balloon is not flagged")
+        check("\"warnings\"" in jpath.read_text(encoding="utf-8"),
+              "json carries the warnings list")
+        code, out2, err = run(["extract", str(orig), "--line-tolerance", "1"])
+        check(code == 0, "extract --line-tolerance exits 0")
+        warn2 = out2[out2.index("# Co-linear bubble warnings"):]
+        check("P3-B2 vs P3-B3" not in warn2,
+              "tighter tolerance (1pt) suppresses the dy=4pt warning")
 
         # 2c. malformed inputs give clean errors (no traceback)
         bad = tdp / "bad.comiclife"
@@ -151,6 +171,22 @@ def main():
         check(code == 0, "apply exits 0")
         check("verification OK" in err, "apply self-verification passed")
         check(edited.is_file(), "edited file written")
+
+        # 3b. apply to a speech chain maps edit lines in reading order
+        ce_path = tdp / "chain_edits.json"
+        ce_path.write_text(json.dumps(
+            [{"id": "P3-B1", "lines": ["alpha!", "beta!", "gamma!"]}]),
+            encoding="utf-8")
+        edited3 = tdp / "edited3.comiclife"
+        code, out, err = run(["apply", str(orig), str(ce_path),
+                              "-o", str(edited3)])
+        check(code == 0 and "verification OK" in err,
+              "apply to a speech chain exits 0 and verifies")
+        code, out, err = run(["extract", str(edited3)])
+        p3e = out[out.index("=== Page 3 ==="):out.index(
+            "# Co-linear bubble warnings")]
+        check("alpha!\n    beta!\n    gamma!" in p3e,
+              "chain edit: line 1 landed in the leftmost bubble")
 
         # 4. extract the edited file -> expect the new text
         code, out, err = run(["extract", str(edited)])
@@ -204,7 +240,9 @@ def main():
                 code = ctl.cmd_apply(
                     type("A", (), {"file": str(orig),
                                    "edits": str(edits_path),
-                                   "o": str(edited2)})())
+                                   "o": str(edited2),
+                                   "line_tolerance":
+                                   ctl.DEFAULT_LINE_TOL})())
         finally:
             ctl.read_comiclife = real_read
         errout = errbuf.getvalue()
