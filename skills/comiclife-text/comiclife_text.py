@@ -14,7 +14,9 @@ Subcommands
 
 Speech is read at bubble level: nearby balloons merge into conversations
 whose lines interleave in reading order (see --line-tolerance,
---conversation-gap and --row-slope).
+--conversation-gap and --row-slope).  Where a page defines panels
+(cl:Panel), reading is scoped within each panel; use --no-panels to
+order the whole page by geometry alone.
 
 Standard library only; Python 3.8+.
 """
@@ -259,19 +261,175 @@ def _conversation_clusters(units, gap, tol, slope):
     return clusters
 
 
-def _page_unit_sequences(els, line_tol, convo_gap, slope):
-    """Build a page's reading units and return (flat, elements).
+def _row_major_sequences(sequences, tol, slope):
+    """Flat reading order of a list of unit sequences: rows top-to-bottom,
+    left-to-right within a row.  A sequence's anchor is its topmost unit's
+    y and its leftmost unit's x; it joins the current row when its
+    vertical offset from the row's topmost anchor is within the row band
+    (see _row_major_units)."""
+    rows = []
+    for s in sorted(sequences, key=lambda s: (min(u["y"] for u in s),
+                                              min(u["x"] for u in s))):
+        top = min(u["y"] for u in s)
+        left = min(u["x"] for u in s)
+        if rows:
+            row = rows[-1]
+            dx = abs(left - row["x"])
+            if abs(top - row["y"]) <= tol + slope * dx:
+                row["items"].append(s)
+                continue
+        rows.append({"x": left, "y": top, "items": [s]})
+    flat = []
+    for row in rows:
+        row["items"].sort(key=lambda s: min(u["x"] for u in s))
+        for s in row["items"]:
+            flat.extend(s)
+    return flat
+
+
+def _panels_of_page(page):
+    """The page's cl:Panel elements in document order.
+
+    Panels are cl:Panel children of the page's cl:elements array, each
+    with a cl:frame/pq:rect and a pqa:oid.  Returns a list of {"oid",
+    "rect", "index"} (index = 1-based ordinal among the page's panels,
+    in document order); [] for pages that define no usable panels (the
+    caller then falls back to pure geometry)."""
+    out = []
+    els_el = page.find(CL + "elements")
+    if els_el is None:
+        return out
+    arr = els_el.find(PQ + "array")
+    if arr is None:
+        return out
+    idx = 0
+    for el in arr:
+        if local_tag(el) != "Panel":
+            continue
+        rect = _frame_rect(el)
+        if rect is not None:
+            idx += 1
+            out.append({"oid": el.get(PQA + "oid"), "rect": rect,
+                        "index": idx})
+    return out
+
+
+def _element_panel_ref(el):
+    """The cl:Panel oid an element's cl:panel ref points at (or None)."""
+    ref = el.find(CL + "panel/" + PQ + "object-ref")
+    return ref.get(PQA + "oid") if ref is not None else None
+
+
+def _point_in_rect(pt, rect):
+    x, y, w, h = rect
+    return x <= pt[0] <= x + w and y <= pt[1] <= y + h
+
+
+def _rect_union(rects):
+    rects = list(rects)
+    x0 = min(r[0] for r in rects)
+    y0 = min(r[1] for r in rects)
+    x1 = max(r[0] + r[2] for r in rects)
+    y1 = max(r[1] + r[3] for r in rects)
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def _panel_groups(panels):
+    """Group a page's panels into reading units.
+
+    Two panels are one unit when one frame's centre lies inside the
+    other's frame (an inset panel drawn over a wider panel, or twin
+    panels stacked on the same content); a group's frame is the union of
+    its panels.  Panels whose frames do not contain each other's centres
+    stay separate units even when they merely overlap.  Returns a list
+    of {"rect", "panels"} with panels in document order."""
+    n = len(panels)
+    parent = list(range(n))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def centre(rect):
+        return (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0)
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            if (_point_in_rect(centre(panels[i]["rect"]),
+                               panels[j]["rect"])
+                    or _point_in_rect(centre(panels[j]["rect"]),
+                                      panels[i]["rect"])):
+                ri, rj = find(i), find(j)
+                if ri != rj:
+                    parent[ri] = rj
+
+    groups = []
+    seen = set()
+    for i in range(n):
+        r = find(i)
+        if r in seen:
+            continue
+        seen.add(r)
+        members = [panels[i] for i in range(n) if find(i) == r]
+        groups.append({"rect": _rect_union(m["rect"] for m in members),
+                       "panels": members})
+    return groups
+
+
+def _block_label(gs):
+    """Report label for a reading block of panel groups: "panel N" or
+    "panels N, M" (1-based document order, ascending)."""
+    idxs = sorted({p["index"] for g in gs for p in g["panels"]})
+    if len(idxs) == 1:
+        return "panel %d" % idxs[0]
+    return "panels %s" % ", ".join(str(i) for i in idxs)
+
+
+def _row_major_blocks(blocks, tol, slope):
+    """Order reading blocks row-major: rows top-to-bottom, left-to-right
+    within a row, each block anchored on its union frame's top-left corner
+    (same row band as _row_major_sequences)."""
+    rows = []
+    for b in sorted(blocks, key=lambda b: (b["y"], b["x"])):
+        if rows:
+            row = rows[-1]
+            dx = abs(b["x"] - row["x"])
+            if abs(b["y"] - row["y"]) <= tol + slope * dx:
+                row["items"].append(b)
+                continue
+        rows.append({"x": b["x"], "y": b["y"], "items": [b]})
+    out = []
+    for row in rows:
+        row["items"].sort(key=lambda b: b["x"])
+        out.extend(row["items"])
+    return out
+
+
+def _page_unit_sequences(els, line_tol, convo_gap, slope, panels=None):
+    """Build a page's reading units and return (segments, elements).
 
     Units: one per bubble of a speech balloon (so speech from different
     balloons can interleave), one per caption/lettering element.  Speech
     units are merged into conversation clusters (see
     _conversation_clusters); each cluster is internally ordered (see
-    _order_cluster); clusters and standalone text elements are then
-    grouped into rows top-to-bottom and read left-to-right within a row.
+    _order_cluster).
 
-    `flat` is the fully interleaved reading sequence of unit dicts
-    ({"x", "y", "element", "tspans"}); `elements` is the list of text
-    elements in first-appearance order."""
+    Without `panels`, all sequences (clusters and standalone text
+    elements) are read row-major across the whole page.  With panels (see
+    _panels_of_page), reading is scoped to panels: each unit joins the
+    smallest panel group whose frame contains its centre (falling back to
+    the element's cl:panel ref), a conversation spanning several panels
+    merges those panels into one reading block, and blocks are read
+    row-major with the same row band.  A unit belonging to no panel is
+    floating and gets its own block.
+
+    `segments` is a list of (label, units) where units is the fully
+    interleaved reading sequence of unit dicts ({"x", "y", "element",
+    "tspans"}); label is "panel N" / "panels N, M" for a panel block or
+    None for floating units and panel-less pages.  `elements` is the list
+    of text elements in first-appearance order across the segments."""
     units = []
     for el in els:
         if local_tag(el) == "Balloon":
@@ -295,33 +453,91 @@ def _page_unit_sequences(els, line_tol, convo_gap, slope):
         if local_tag(u["element"]) != "Balloon":
             sequences.append([u])
 
-    rows = []
-    for s in sorted(sequences,
-                    key=lambda s: (min(u["y"] for u in s),
-                                   min(u["x"] for u in s))):
-        top = min(u["y"] for u in s)
-        left = min(u["x"] for u in s)
-        if rows:
-            row = rows[-1]
-            dx = abs(left - row["x"])
-            if abs(top - row["y"]) <= line_tol + slope * dx:
-                row["items"].append(s)
+    if not panels:
+        segments = [(None, _row_major_sequences(sequences, line_tol,
+                                                slope))]
+    else:
+        groups = _panel_groups(panels)
+        gindex = {id(g): i for i, g in enumerate(groups)}
+        oids = {}
+        for i, g in enumerate(groups):
+            for p in g["panels"]:
+                if p["oid"] is not None:
+                    oids[p["oid"]] = i
+
+        def group_of(u):
+            best, best_area = None, None
+            for g in groups:
+                if _point_in_rect((u["x"], u["y"]), g["rect"]):
+                    area = g["rect"][2] * g["rect"][3]
+                    if best is None or area < best_area:
+                        best, best_area = g, area
+            if best is not None:
+                return gindex[id(best)]
+            oid = _element_panel_ref(u["element"])
+            if oid is not None and oid in oids:
+                return oids[oid]
+            return None
+
+        unit_group = {id(u): group_of(u) for u in units}
+
+        def touched(s):
+            out = []
+            for u in s:
+                g = unit_group[id(u)]
+                if g is not None and g not in out:
+                    out.append(g)
+            return out
+
+        parent = list(range(len(groups)))
+
+        def find(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        seq_touch = [(s, touched(s)) for s in sequences]
+        # a conversation spanning several panel groups merges them into
+        # one reading block
+        for s, t in seq_touch:
+            for g in t[1:]:
+                ri, rj = find(t[0]), find(g)
+                if ri != rj:
+                    parent[ri] = rj
+
+        block_groups = {}
+        for i in range(len(groups)):
+            block_groups.setdefault(find(i), []).append(groups[i])
+
+        blocks = []
+        for root, gs in block_groups.items():
+            seqs = [s for s, t in seq_touch if t and find(t[0]) == root]
+            if not seqs:
                 continue
-        rows.append({"x": left, "y": top, "items": [s]})
-    flat = []
-    for row in rows:
-        row["items"].sort(key=lambda s: min(u["x"] for u in s))
-        for s in row["items"]:
-            flat.extend(s)
+            blocks.append({"x": min(g["rect"][0] for g in gs),
+                           "y": min(g["rect"][1] for g in gs),
+                           "seqs": seqs,
+                           "label": _block_label(gs)})
+        for s, t in seq_touch:
+            if not t:
+                blocks.append({"x": min(u["x"] for u in s),
+                               "y": min(u["y"] for u in s),
+                               "seqs": [s], "label": None})
+
+        segments = [(b["label"],
+                     _row_major_sequences(b["seqs"], line_tol, slope))
+                    for b in _row_major_blocks(blocks, line_tol, slope)]
 
     elements = []
     seen = set()
-    for u in flat:
-        key = id(u["element"])
-        if key not in seen:
-            seen.add(key)
-            elements.append(u["element"])
-    return flat, elements
+    for _, flat in segments:
+        for u in flat:
+            key = id(u["element"])
+            if key not in seen:
+                seen.add(key)
+                elements.append(u["element"])
+    return segments, elements
 
 
 def gather_text_elements(children):
@@ -405,7 +621,8 @@ def co_linear_warnings(pageno, page_items, tol):
 
 
 def collect_text(root, line_tol=DEFAULT_LINE_TOL,
-                 convo_gap=DEFAULT_CONVO_GAP, slope=LINE_SLOPE_TOL):
+                 convo_gap=DEFAULT_CONVO_GAP, slope=LINE_SLOPE_TOL,
+                 use_panels=True):
     """Walk cl:pages (NOT templatePages) and return (items, warnings, units).
 
     items: one per text element, in page order then reading order (each
@@ -414,9 +631,15 @@ def collect_text(root, line_tol=DEFAULT_LINE_TOL,
     order -- for speech interleaved across a conversation, in the order
     the runs are read.
 
-    units: the page-ordered list of (item, unit_lines) pairs giving the
-    fully interleaved reading sequence (see _page_unit_sequences); an
-    element's ID may appear in several units of one conversation.
+    units: the page-ordered list of (item, unit_lines, label) triples
+    giving the fully interleaved reading sequence (see
+    _page_unit_sequences); label is the reading block's panel label (or
+    None for floating units and panel-less pages), and an element's ID
+    may appear in several units of one conversation.
+
+    With use_panels (default), pages that define cl:Panel elements read
+    within each panel; with use_panels=False the whole page reads by
+    geometry alone.
 
     warnings: layout warnings per page (see co_linear_warnings).
     """
@@ -432,8 +655,9 @@ def collect_text(root, line_tol=DEFAULT_LINE_TOL,
             if arr2 is not None:
                 found = list(arr2)
         texts = gather_text_elements(found)
-        flat, elements = _page_unit_sequences(texts, line_tol, convo_gap,
-                                              slope)
+        panels = _panels_of_page(page) if use_panels else []
+        segments, elements = _page_unit_sequences(texts, line_tol, convo_gap,
+                                                  slope, panels or None)
         seq = {}
         item_by_el = {}
         page_items = []
@@ -451,11 +675,13 @@ def collect_text(root, line_tol=DEFAULT_LINE_TOL,
             item_by_el[id(el)] = it
             items.append(it)
             page_items.append(it)
-        for u in flat:
-            it = item_by_el[id(u["element"])]
-            it["lines"].extend(tspan_text(t) for t in u["tspans"])
-            it["tspans"].extend(u["tspans"])
-            units_seq.append((it, [tspan_text(t) for t in u["tspans"]]))
+        for label, flat in segments:
+            for u in flat:
+                it = item_by_el[id(u["element"])]
+                it["lines"].extend(tspan_text(t) for t in u["tspans"])
+                it["tspans"].extend(u["tspans"])
+                units_seq.append((it, [tspan_text(t) for t in u["tspans"]],
+                                  label))
         warnings.extend(co_linear_warnings(pageno, page_items, line_tol))
     return items, warnings, units_seq
 
@@ -486,15 +712,16 @@ def get_text_parent(element, pmap):
 
 
 def apply_edits(root, edits, line_tol=DEFAULT_LINE_TOL,
-                convo_gap=DEFAULT_CONVO_GAP, slope=LINE_SLOPE_TOL):
+                convo_gap=DEFAULT_CONVO_GAP, slope=LINE_SLOPE_TOL,
+                use_panels=True):
     """Apply edits in place. Returns list of (id, old_lines, new_lines).
 
     Edit lines are consumed in the element's reading order (see
     collect_text), so an edits file built from `extract` output maps back
     onto the right runs, including speech interleaved across a
-    conversation.
+    conversation.  use_panels must match the extraction (default True).
     """
-    items, _, _ = collect_text(root, line_tol, convo_gap, slope)
+    items, _, _ = collect_text(root, line_tol, convo_gap, slope, use_panels)
     items = {it["id"]: it for it in items}
     pmap = tspan_parent_map(root)
     changed = []
@@ -579,7 +806,8 @@ def cmd_extract(args):
     header, members = read_comiclife(args.file)
     root = parse_index(get_index_bytes(header, members))
     items, warnings, units_seq = collect_text(
-        root, args.line_tolerance, args.conversation_gap, args.row_slope)
+        root, args.line_tolerance, args.conversation_gap, args.row_slope,
+        not args.no_panels)
     n_pages = len(get_pages(root))
     counts = {}
     for it in items:
@@ -596,7 +824,9 @@ def cmd_extract(args):
                             for k in sorted(counts)),
                   n_lines))
     out.append("# IDs: P<page>-<K><n> (B=balloon, C=caption, L=lettering),")
-    out.append("# in reading order (top-to-bottom, left-to-right) per page.")
+    out.append("# in reading order (top-to-bottom, left-to-right) per page,")
+    out.append("# read within each panel where the page defines panels")
+    out.append("# ('--- panel N ---' separators mark the panel blocks).")
     out.append("# Speech conversations interleave: an element's lines may")
     out.append("# appear in several places (the JSON carries the full line")
     out.append("# list per element).")
@@ -605,13 +835,19 @@ def cmd_extract(args):
     out.append("")
     current_page = None
     last_key = None
+    last_label = None
     empty_seen = set()
-    for it, unit_lines in units_seq:
+    for it, unit_lines, label in units_seq:
         if it["page"] != current_page:
             current_page = it["page"]
             out.append("=== Page %d ===" % current_page)
             last_key = None
+            last_label = None
             empty_seen = set()
+        if label is not None and label != last_label:
+            out.append("  --- %s ---" % label)
+            last_label = label
+            last_key = None
         key = id(it["element"])
         if unit_lines:
             if key != last_key:
@@ -704,7 +940,8 @@ def cmd_apply(args):
     header, members = read_comiclife(args.file)
     root = parse_index(get_index_bytes(header, members))
     items, _, _ = collect_text(root, args.line_tolerance,
-                               args.conversation_gap, args.row_slope)
+                               args.conversation_gap, args.row_slope,
+                               not args.no_panels)
     orig_items = {it["id"]: it for it in items}
 
     edits = load_edits(args.edits)
@@ -725,7 +962,8 @@ def cmd_apply(args):
         return 2
 
     changed = apply_edits(root, edits, args.line_tolerance,
-                          args.conversation_gap, args.row_slope)
+                          args.conversation_gap, args.row_slope,
+                          not args.no_panels)
     new_xml = serialize_index(root)
     new_bytes = repack(header, members, new_xml)
 
@@ -758,7 +996,8 @@ def cmd_apply(args):
                 ok = False
     new_root = parse_index(get_index_bytes(h2, m2))
     new_items, _, _ = collect_text(new_root, args.line_tolerance,
-                                   args.conversation_gap, args.row_slope)
+                                   args.conversation_gap, args.row_slope,
+                                   not args.no_panels)
     new_items = {it["id"]: it for it in new_items}
     expected = {tid: new_lines for tid, _, new_lines in changed}
     if set(new_items) != set(orig_items):
@@ -786,7 +1025,8 @@ def cmd_diff(args):
         header, members = read_comiclife(path)
         root = parse_index(get_index_bytes(header, members))
         items, _, _ = collect_text(root, args.line_tolerance,
-                                   args.conversation_gap, args.row_slope)
+                                   args.conversation_gap, args.row_slope,
+                                   not args.no_panels)
         return {it["id"]: it for it in items}
 
     a = text_map(args.a)
@@ -843,6 +1083,9 @@ def main(argv=None):
                         help="extra row-band width per point of horizontal"
                              " offset (dy = line-tolerance + S*dx counts as"
                              " one row; default %(default)s)")
+    common.add_argument("--no-panels", action="store_true",
+                        help="ignore cl:Panel frames and order the whole"
+                             " page by geometry alone")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("extract", parents=[common],

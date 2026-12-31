@@ -89,7 +89,7 @@ def main():
                        "Hello world.", "Second line.", "Chapter One.",
                        "Not if you are here.", "[fin]", "(empty)"]:
             check(needle in out, "extract shows %r" % needle)
-        check("# Pages:    3" in out, "extract reports 3 pages")
+        check("# Pages:    4" in out, "extract reports 4 pages")
         check("Hello world.\n    Second line." in out,
               "two-line balloon has two separate runs")
         check("The end.\n    [fin]" in out,
@@ -98,6 +98,39 @@ def main():
               "  P2-B3  [BALLOON]\n    Conv B one.\n"
               "  P2-B2  [BALLOON]\n    Conv A two." in out,
               "two-speaker conversation interleaves in reading order")
+
+        # 2a. page 4: panel-scoped reading order (the fixture page defines
+        #     four cl:Panel elements plus one floating lettering)
+        p4 = out[out.index("=== Page 4 ==="):
+                 out.index("# Co-linear bubble warnings")]
+        check("--- panel 1 ---" in p4, "panel block labelled '--- panel 1 ---'")
+        check("--- panel 2 ---" in p4, "panel block labelled '--- panel 2 ---'")
+        check("--- panels 3, 4 ---" in p4,
+              "cross-panel conversation merges panels 3 and 4 into one block")
+        check(out.index("Panel L two.") < out.index("Panel R one."),
+              "panel scoping reads the left panel fully before the right")
+        check("Panel L one.\n  P4-B2  [BALLOON]\n    Panel L two.\n"
+              "  --- panel 2 ---\n  P4-B3  [BALLOON]\n    Panel R one.\n"
+              "  P4-C1  [CAPTION]\n    Caption in R.\n"
+              "  --- panels 3, 4 ---\n  P4-B4  [BALLOON]\n    Cross A.\n"
+              "  P4-B5  [BALLOON]\n    Cross B.\n  P4-B6  [BALLOON]\n"
+              "    ML solo.\n  P4-B7  [BALLOON]\n    MR solo.\n"
+              "  P4-L1  [LETTERING]  (empty)" in p4,
+              "page 4 reads: panel 1, panel 2, merged panels 3-4, floating")
+        check(out.index("Cross A.") < out.index("Cross B.")
+              < out.index("ML solo."),
+              "cross-panel exchange interleaves before the lower solos")
+        check(out.index("P4-L1") > out.index("MR solo."),
+              "floating lettering (outside every panel) reads last")
+        code, out_np, err = run(["extract", str(orig), "--no-panels"])
+        check(code == 0, "extract --no-panels exits 0")
+        p4np = out_np[out_np.index("=== Page 4 ==="):
+                    out_np.index("# Co-linear bubble warnings")]
+        check(out_np.index("Panel R one.") < out_np.index("Panel L two."),
+              "--no-panels: pure geometry reads the higher right-panel"
+              " bubble first")
+        check("--- panel" not in p4np,
+              "--no-panels: no panel separators are emitted")
         if "P1-C1" in out and "P1-B1" in out:
             check(out.index("P1-C1") < out.index("P1-B1"),
                   "page 1 reading order: top-left caption before top-right balloon")
@@ -114,7 +147,7 @@ def main():
         check(code == 0, "extract --json exits 0")
         if jpath.is_file():
             payload = json.loads(jpath.read_text(encoding="utf-8"))
-            check(payload.get("pages") == 3, "json reports 3 pages")
+            check(payload.get("pages") == 4, "json reports 4 pages")
             check(payload.get("elements", {}).get("P1-B1")
                   == ["Hello world.", "Second line."],
                   "json P1-B1 carries both runs")
@@ -283,7 +316,8 @@ def main():
                                    ctl.DEFAULT_LINE_TOL,
                                    "conversation_gap":
                                    ctl.DEFAULT_CONVO_GAP,
-                                   "row_slope": ctl.LINE_SLOPE_TOL})())
+                                   "row_slope": ctl.LINE_SLOPE_TOL,
+                                   "no_panels": True})())
         finally:
             ctl.read_comiclife = real_read
         errout = errbuf.getvalue()

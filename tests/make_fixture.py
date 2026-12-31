@@ -84,9 +84,30 @@ def text_block(lines):
     return "<pq:text>" + "".join(tspan(l) for l in lines) + "</pq:text>"
 
 
-def caption_xml(oid, page, style, x, y, w, h, lines):
+def caption_xml(oid, page, style, x, y, w, h, lines, panel=None):
+    panel_ref = ('<pq:object-ref pqa:oid="%s"/>' % panel) if panel else ""
     return (
         '<cl:Caption ' + NS + 'pqa:oid="%s">'
+        "<cl:lock>%s</cl:lock>"
+        "<cl:angle>%s</cl:angle>"
+        "<cl:clipToFrame>%s</cl:clipToFrame>"
+        "<cl:elements><pq:array/></cl:elements>"
+        '<cl:frame><pq:rect pqa:x="%s" pqa:y="%s" pqa:w="%s" pqa:h="%s"/></cl:frame>'
+        '<cl:page><pq:object-ref pqa:oid="%s"/></cl:page>'
+        "<cl:panel>%s</cl:panel><cl:group/>"
+        '<cl:style><pq:object-ref pqa:oid="%s"/></cl:style>'
+        '<cl:styleOverrides><pq:property-map pqa:version="3"/></cl:styleOverrides>'
+        "<cl:string>%s</cl:string>"
+        '<cl:margin><pq:size pqa:w="3" pqa:h="3"/></cl:margin>'
+        "<cl:path/>"
+        "</cl:Caption>"
+    ) % (oid, _c(0), _c(0), _c(1), x, y, w, h, page, panel_ref, style,
+         text_block(lines))
+
+
+def panel_xml(oid, page, style, x, y, w, h):
+    return (
+        '<cl:Panel ' + NS + 'pqa:oid="%s">'
         "<cl:lock>%s</cl:lock>"
         "<cl:angle>%s</cl:angle>"
         "<cl:clipToFrame>%s</cl:clipToFrame>"
@@ -96,15 +117,14 @@ def caption_xml(oid, page, style, x, y, w, h, lines):
         "<cl:panel/><cl:group/>"
         '<cl:style><pq:object-ref pqa:oid="%s"/></cl:style>'
         '<cl:styleOverrides><pq:property-map pqa:version="3"/></cl:styleOverrides>'
-        "<cl:string>%s</cl:string>"
-        '<cl:margin><pq:size pqa:w="3" pqa:h="3"/></cl:margin>'
         "<cl:path/>"
-        "</cl:Caption>"
-    ) % (oid, _c(0), _c(0), _c(1), x, y, w, h, page, style, text_block(lines))
+        "</cl:Panel>"
+    ) % (oid, _c(0), _c(0), _c(0), x, y, w, h, page, style)
 
 
-def lettering_xml(oid, page, style, x, y, w, h, text):
+def lettering_xml(oid, page, style, x, y, w, h, text, panel=None):
     # Real lettering stores its text as a plain pq:string (no tspans).
+    panel_ref = ('<pq:object-ref pqa:oid="%s"/>' % panel) if panel else ""
     return (
         '<cl:Lettering ' + NS + 'pqa:oid="%s">'
         "<cl:lock>%s</cl:lock>"
@@ -113,7 +133,7 @@ def lettering_xml(oid, page, style, x, y, w, h, text):
         "<cl:elements><pq:array/></cl:elements>"
         '<cl:frame><pq:rect pqa:x="%s" pqa:y="%s" pqa:w="%s" pqa:h="%s"/></cl:frame>'
         '<cl:page><pq:object-ref pqa:oid="%s"/></cl:page>'
-        "<cl:panel/><cl:group/>"
+        "<cl:panel>%s</cl:panel><cl:group/>"
         '<cl:style><pq:object-ref pqa:oid="%s"/></cl:style>'
         '<cl:styleOverrides><pq:property-map pqa:version="3"/></cl:styleOverrides>'
         "<cl:topNodeIsEdited>%s</cl:topNodeIsEdited>"
@@ -124,7 +144,7 @@ def lettering_xml(oid, page, style, x, y, w, h, text):
         "<cl:stagger>%s</cl:stagger>"
         '<cl:string><pq:string pqa:string="%s"/></cl:string>'
         "</cl:Lettering>"
-    ) % (oid, _c(0), _c(0), _c(1), x, y, w, h, page, style,
+    ) % (oid, _c(0), _c(0), _c(1), x, y, w, h, page, panel_ref, style,
          _c(0), _c(0), _num(0, "f"), _num(0, "f"), _num(0, "f"), esc_string(text))
 
 
@@ -159,11 +179,12 @@ def bubble_block(oid, master, page, style, x, y, w, h, lines, image):
          _num(0, "i"), _num(0, "f"), _c(0))
 
 
-def chain_balloon_xml(oid, page, style, alloc, specs):
+def chain_balloon_xml(oid, page, style, alloc, specs, panel=None):
     # A Balloon containing several Bubble children (a speech chain).
     # specs: list of (x, y, w, h, lines) in DOCUMENT order.  Comic Life stores
     # the tail-bearing bubble first, so real files often carry this in reverse
     # reading order -- the fixture does the same on purpose.
+    panel_ref = ('<pq:object-ref pqa:oid="%s"/>' % panel) if panel else ""
     parts = [
         '<cl:Balloon ' + NS + 'pqa:oid="%s">' % oid,
         "<cl:lock>%s</cl:lock>" % _c(0),
@@ -185,7 +206,7 @@ def chain_balloon_xml(oid, page, style, alloc, specs):
         '<cl:frame><pq:rect pqa:x="%s" pqa:y="%s" pqa:w="%s" pqa:h="%s"/>'
         '</cl:frame>' % (min(xs), min(ys), max(xe) - min(xs), max(ye) - min(ys)),
         '<cl:page><pq:object-ref pqa:oid="%s"/></cl:page>' % page,
-        "<cl:panel/><cl:group/>",
+        "<cl:panel>%s</cl:panel><cl:group/>" % panel_ref,
         '<cl:style><pq:object-ref pqa:oid="%s"/></cl:style>' % style,
         '<cl:styleOverrides><pq:property-map pqa:version="3"/></cl:styleOverrides>',
         "<cl:type>%s</cl:type>" % _num(0, "i"),
@@ -220,11 +241,12 @@ def tail_block(oid, node, master, page, style, x, y, w, h):
          _num(3, "i"), pt, _c(1), pt, pt, pt, _c(0), _c(0), pt)
 
 
-def balloon_xml(oid, page, style, x, y, w, h, lines, alloc):
+def balloon_xml(oid, page, style, x, y, w, h, lines, alloc, panel=None):
     # A balloon owns a bubble (the text) and a tail, both referencing it as master.
     # Built by concatenating already-finalised fragments (the sub-blocks contain
     # literal '%', so they must not be embedded in a %-format template).
     rect = '<pq:rect pqa:x="%s" pqa:y="%s" pqa:w="%s" pqa:h="%s"/>' % (x, y, w, h)
+    panel_ref = ('<pq:object-ref pqa:oid="%s"/>' % panel) if panel else ""
     return "".join([
         '<cl:Balloon ' + NS + 'pqa:oid="%s">' % oid,
         "<cl:lock>%s</cl:lock>" % _c(0),
@@ -236,7 +258,7 @@ def balloon_xml(oid, page, style, x, y, w, h, lines, alloc):
         "</pq:array></cl:elements>",
         "<cl:frame>%s</cl:frame>" % rect,
         '<cl:page><pq:object-ref pqa:oid="%s"/></cl:page>' % page,
-        "<cl:panel/><cl:group/>",
+        "<cl:panel>%s</cl:panel><cl:group/>" % panel_ref,
         '<cl:style><pq:object-ref pqa:oid="%s"/></cl:style>' % style,
         '<cl:styleOverrides><pq:property-map pqa:version="3"/></cl:styleOverrides>',
         "<cl:type>%s</cl:type>" % _num(0, "i"),
@@ -306,11 +328,22 @@ def main(argv):
             obj3.set(PQA + "oid", page3.get(PQA + "oid"))
     pages_arr.append(page3)
 
-    p1, p2, p3 = (page1.get(PQA + "oid"), page2.get(PQA + "oid"),
-                  page3.get(PQA + "oid"))
+    # Make it four pages: append a clone for the panel-scoped reading tests.
+    page4 = copy.deepcopy(page1)
+    page4.set(PQA + "oid", oid())
+    ref4 = page4.find(CL + "page")
+    if ref4 is not None:
+        obj4 = ref4.find(PQ + "object-ref")
+        if obj4 is not None:
+            obj4.set(PQA + "oid", page4.get(PQA + "oid"))
+    pages_arr.append(page4)
+
+    p1, p2, p3, p4 = (page1.get(PQA + "oid"), page2.get(PQA + "oid"),
+                      page3.get(PQA + "oid"), page4.get(PQA + "oid"))
     a1 = element_array(page1)
     a2 = element_array(page2)
     a3 = element_array(page3)
+    a4 = element_array(page4)
 
     # Page 1: caption (top-left), balloon (top-right), empty lettering (bottom).
     add(a1, caption_xml(oid(), p1, style, 10, 0, 190, 20, ["Chapter One."]))
@@ -368,6 +401,45 @@ def main(argv):
         [(10, 740, 150, 50, ["Third step."]),
          (120, 580, 150, 50, ["Second step."]),
          (10, 560, 150, 50, ["First step."])]))
+    # Page 4: panel-scoped reading order.  Four panels (left/right, top/bottom)
+    # plus one floating lettering outside all panels.
+    #
+    # Top row: the two panels are separate reading blocks.  "Panel L two." is
+    # far enough below "Panel R one." (50pt > 10 + 0.13*240) that the two
+    # panels' balloons do NOT form a cross-panel conversation -- so panel
+    # scoping reads the left panel fully (L one, L two) before the right
+    # panel (R one, caption).  With --no-panels the pure-geometry read puts
+    # "Panel R one." first (it sits higher), so this page distinguishes the
+    # two modes.
+    #
+    # Bottom row: "Cross A." and "Cross B." are within the 350pt conversation
+    # gap on one row, so the exchange crosses panels and merges the bottom
+    # panels into one block; the exchange reads before the lower solos, and
+    # the floating lettering reads last of all.
+    pl, pr = oid(), oid()
+    plm, prm = oid(), oid()
+    add(a4, panel_xml(pl, p4, style, 10, 10, 220, 150))
+    add(a4, panel_xml(pr, p4, style, 250, 10, 220, 150))
+    add(a4, panel_xml(plm, p4, style, 10, 180, 220, 120))
+    add(a4, panel_xml(prm, p4, style, 250, 180, 220, 120))
+    add(a4, balloon_xml(oid(), p4, style, 20, 20, 110, 40,
+                        ["Panel L one."], oid, panel=pl))
+    add(a4, balloon_xml(oid(), p4, style, 120, 110, 110, 40,
+                        ["Panel L two."], oid, panel=pl))
+    add(a4, balloon_xml(oid(), p4, style, 260, 70, 110, 40,
+                        ["Panel R one."], oid, panel=pr))
+    add(a4, caption_xml(oid(), p4, style, 255, 110, 190, 20,
+                        ["Caption in R."], panel=pr))
+    add(a4, balloon_xml(oid(), p4, style, 20, 190, 110, 40,
+                        ["Cross A."], oid, panel=plm))
+    add(a4, balloon_xml(oid(), p4, style, 260, 190, 110, 40,
+                        ["Cross B."], oid, panel=prm))
+    add(a4, balloon_xml(oid(), p4, style, 20, 240, 110, 40,
+                        ["ML solo."], oid, panel=plm))
+    add(a4, balloon_xml(oid(), p4, style, 260, 240, 110, 40,
+                        ["MR solo."], oid, panel=prm))
+    add(a4, lettering_xml(oid(), p4, style, 10, 350, 150, 20,
+                          "Floating note."))
 
     data = repack(header, members, serialize_index(root))
     os.makedirs(os.path.dirname(out), exist_ok=True)

@@ -65,8 +65,11 @@ defaults misbehave):
   horizontal offset — two bubble centres count as one reading row when
   dy ≤ line-tolerance + S·dx (about 7.5° tilt at the default).  The same
   row band defines whether a wide speech cluster is one left-to-right
-  row, and whether two speech balloons are "on the same row" for
-  conversation linking.
+  row, whether two speech balloons are "on the same row" for
+  conversation linking, and the block ordering within a page.
+- `--no-panels`: ignore `cl:Panel` frames and order the whole page by
+  geometry alone (the pre-panel-aware behaviour).  Off by default — see
+  panel-scoped reading below.
 
 ## Element IDs
 
@@ -75,6 +78,11 @@ defaults misbehave):
 element among same-kind elements on the page, in order of first appearance
 in reading order (see below). Example: `P5-B4` = 4th balloon on page 5.
 Empty elements are listed as `(empty)` and have IDs too.
+
+On pages that define panels, the text report marks each panel block with
+a `--- panel N ---` (or `--- panels N, M ---` when a conversation spans
+several panels) separator, N being the panel's 1-based ordinal on the
+page (document order).
 
 ## Speech reading order and conversations
 
@@ -106,7 +114,21 @@ The ordering works in three steps:
    + `--row-slope` × the horizontal offset) — so two bubbles
    200pt apart and 15pt staggered are still one row, while clearly
    stepped rows stay separate.
-3. **Across the page** — conversations and captions/lettering are grouped
+3. **Panels** — where a page defines `cl:Panel` elements, reading is
+   scoped to panels: each unit (bubble or text element) joins the
+   smallest panel whose frame contains its centre (falling back to the
+   element's own `cl:panel` reference), and the rule above is applied
+   *within* each panel.  Panels whose frames contain each other's centres
+   (insets drawn over a wider panel, twin panels) form one unit.  A
+   conversation that spans several panels merges those panels into one
+   reading block, so the exchange still interleaves; units outside every
+   panel (floating) read on their own.  Blocks — panels, merged panel
+   groups and floating units — are then ordered row-major across the page
+   (same row band, anchored on each block's top-left corner).  Pages
+   without `cl:Panel` elements fall back to the whole-page read, and
+   `--no-panels` forces it for any page.
+4. **Within a block** — the conversations and captions/lettering of that
+   block (or of the whole page when there are no panels) are grouped
    into rows top-to-bottom and read left-to-right within a row (same row
    band, anchored on the row's topmost element).
 
