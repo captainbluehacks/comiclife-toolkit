@@ -100,32 +100,40 @@ def main():
               "two-speaker conversation interleaves in reading order")
 
         # 2a. page 4: panel-scoped reading order (the fixture page defines
-        #     four cl:Panel elements plus one floating lettering)
+        #     four cl:Panel elements plus one floating lettering; pr is
+        #     declared before pl in document order, so the panel labels
+        #     must follow reading order, not document order)
         p4 = out[out.index("=== Page 4 ==="):
-                 out.index("# Co-linear bubble warnings")]
-        check("--- panel 1 ---" in p4, "panel block labelled '--- panel 1 ---'")
-        check("--- panel 2 ---" in p4, "panel block labelled '--- panel 2 ---'")
-        check("--- panels 3, 4 ---" in p4,
-              "cross-panel conversation merges panels 3 and 4 into one block")
+                 out.index("# Layout warnings")]
+        for n in ("1", "2", "3", "4"):
+            check("--- panel %s ---" % n in p4,
+                  "panel block labelled '--- panel %s ---'" % n)
+        check("--- panels" not in p4,
+              "every panel is its own block (no merged panel groups)")
+        check(out.index("--- panel 1 ---") < out.index("Panel L one."),
+              "panel 1 is the LEFT panel although pr is declared first")
         check(out.index("Panel L two.") < out.index("Panel R one."),
               "panel scoping reads the left panel fully before the right")
         check("Panel L one.\n  P4-B2  [BALLOON]\n    Panel L two.\n"
               "  --- panel 2 ---\n  P4-B3  [BALLOON]\n    Panel R one.\n"
               "  P4-C1  [CAPTION]\n    Caption in R.\n"
-              "  --- panels 3, 4 ---\n  P4-B4  [BALLOON]\n    Cross A.\n"
-              "  P4-B5  [BALLOON]\n    Cross B.\n  P4-B6  [BALLOON]\n"
-              "    ML solo.\n  P4-B7  [BALLOON]\n    MR solo.\n"
+              "  --- panel 3 ---\n  P4-B4  [BALLOON]\n    Cross A.\n"
+              "  P4-B5  [BALLOON]\n    ML solo.\n"
+              "  --- panel 4 ---\n  P4-B6  [BALLOON]\n    Cross B.\n"
+              "  P4-B7  [BALLOON]\n    MR solo.\n"
               "  P4-L1  [LETTERING]  (empty)" in p4,
-              "page 4 reads: panel 1, panel 2, merged panels 3-4, floating")
-        check(out.index("Cross A.") < out.index("Cross B.")
-              < out.index("ML solo."),
-              "cross-panel exchange interleaves before the lower solos")
+              "page 4 reads: panel 1 (pl, doc #2), panel 2 (pr, doc #1),"
+              " panel 3, panel 4, then the floating lettering")
+        check(out.index("Cross A.") < out.index("ML solo.")
+              < out.index("Cross B."),
+              "cross-panel conversation is split: each panel keeps its part"
+              " (in cluster order) before its own lower balloon")
         check(out.index("P4-L1") > out.index("MR solo."),
               "floating lettering (outside every panel) reads last")
         code, out_np, err = run(["extract", str(orig), "--no-panels"])
         check(code == 0, "extract --no-panels exits 0")
         p4np = out_np[out_np.index("=== Page 4 ==="):
-                    out_np.index("# Co-linear bubble warnings")]
+                    out_np.index("# Layout warnings")]
         check(out_np.index("Panel R one.") < out_np.index("Panel L two."),
               "--no-panels: pure geometry reads the higher right-panel"
               " bubble first")
@@ -173,10 +181,14 @@ def main():
         check("First step.\n    Second step.\n    Third step." in p3,
               "tall chain with stagger beyond the slope band reads"
               " top-to-bottom")
-        check("Co-linear bubble warnings" in out,
-              "extract ends with a co-linear warning section")
-        warn = out[out.index("# Co-linear bubble warnings"):]
+        check("Layout warnings" in out,
+              "extract ends with a layout warning section")
+        warn = out[out.index("# Layout warnings"):]
         check("P3-B2 vs P3-B3" in warn, "near co-linear pair (dy=4pt) flagged")
+        check("P4-B4 vs P4-B5" in warn and "down-left" in warn,
+              "steep down-left flow in one panel earns a backslash warning")
+        check("P3-B3 vs P3-B4" not in warn,
+              "shallow row wrap (large dx, small dy) is not flagged")
         check("P3-B4" not in warn,
               "vertically separated balloon is not flagged")
         check("P3-B5 (speech chain)" in warn,
@@ -189,7 +201,7 @@ def main():
               "json carries the warnings list")
         code, out2, err = run(["extract", str(orig), "--line-tolerance", "1"])
         check(code == 0, "extract --line-tolerance exits 0")
-        warn2 = out2[out2.index("# Co-linear bubble warnings"):]
+        warn2 = out2[out2.index("# Layout warnings"):]
         check("P3-B2 vs P3-B3" not in warn2,
               "tighter tolerance (1pt) suppresses the dy=4pt warning")
 
@@ -239,7 +251,7 @@ def main():
               "apply to a speech chain exits 0 and verifies")
         code, out, err = run(["extract", str(edited3)])
         p3e = out[out.index("=== Page 3 ==="):out.index(
-            "# Co-linear bubble warnings")]
+            "# Layout warnings")]
         check("alpha!\n    beta!\n    gamma!" in p3e,
               "chain edit: line 1 landed in the leftmost bubble")
 

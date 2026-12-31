@@ -55,8 +55,10 @@ All three commands accept reading-order parameters (tune per comic if the
 defaults misbehave):
 
 - `--line-tolerance PT` (default 10): the base vertical-centre tolerance
-  for one reading row (combined with the slope below) and for the
-  co-linear layout warnings.
+  for one reading row (combined with the slope below), the slack for
+  panel-row overlap, and the tolerance for the co-linear / backslash
+  layout warnings.  Tune it per comic after reading a few pages against
+  the exported images.
 - `--conversation-gap PT` (default 350): speech balloons whose nearest
   bubble centres lie this close and on roughly the same reading row
   (transitively) read as one conversation, so their lines interleave in
@@ -66,7 +68,9 @@ defaults misbehave):
   dy ≤ line-tolerance + S·dx (about 7.5° tilt at the default).  The same
   row band defines whether a wide speech cluster is one left-to-right
   row, whether two speech balloons are "on the same row" for
-  conversation linking, and the block ordering within a page.
+  conversation linking, and the unit ordering within a panel block.
+  (The *order of the panels themselves* uses panel-frame overlap with
+  `--line-tolerance` slack, not the slope band.)
 - `--no-panels`: ignore `cl:Panel` frames and order the whole page by
   geometry alone (the pre-panel-aware behaviour).  Off by default — see
   panel-scoped reading below.
@@ -80,9 +84,8 @@ in reading order (see below). Example: `P5-B4` = 4th balloon on page 5.
 Empty elements are listed as `(empty)` and have IDs too.
 
 On pages that define panels, the text report marks each panel block with
-a `--- panel N ---` (or `--- panels N, M ---` when a conversation spans
-several panels) separator, N being the panel's 1-based ordinal on the
-page (document order).
+a `--- panel N ---` separator, N being the panel's 1-based position in
+*reading* order (Z order), not the order the panels were drawn.
 
 ## Speech reading order and conversations
 
@@ -114,18 +117,19 @@ The ordering works in three steps:
    + `--row-slope` × the horizontal offset) — so two bubbles
    200pt apart and 15pt staggered are still one row, while clearly
    stepped rows stay separate.
-3. **Panels** — where a page defines `cl:Panel` elements, reading is
-   scoped to panels: each unit (bubble or text element) joins the
-   smallest panel whose frame contains its centre (falling back to the
-   element's own `cl:panel` reference), and the rule above is applied
-   *within* each panel.  Panels whose frames contain each other's centres
-   (insets drawn over a wider panel, twin panels) form one unit.  A
-   conversation that spans several panels merges those panels into one
-   reading block, so the exchange still interleaves; units outside every
-   panel (floating) read on their own.  Blocks — panels, merged panel
-   groups and floating units — are then ordered row-major across the page
-   (same row band, anchored on each block's top-left corner).  Pages
-   without `cl:Panel` elements fall back to the whole-page read, and
+3. **Panels** — where a page defines `cl:Panel` elements, every panel is
+   its own reading block, and the blocks read in **Z order**: rows
+   top-to-bottom (a panel joins the row while its frame overlaps the
+   row's vertically, within `--line-tolerance`), left-to-right within a
+   row.  Each unit (bubble or text element) joins the smallest panel
+   whose frame contains its centre (falling back to the element's own
+   `cl:panel` reference), so an inset panel is read at its own position
+   in the Z sweep.  A conversation spanning several panels is *split*:
+   each panel keeps the cluster's relative order for its own bubbles
+   (the exchange still interleaves inside a panel, and the panels read
+   in Z order across each other).  Units outside every panel (floating)
+   read on their own, at their position in the Z sweep.  Pages without
+   `cl:Panel` elements fall back to the whole-page read, and
    `--no-panels` forces it for any page.
 4. **Within a block** — the conversations and captions/lettering of that
    block (or of the whole page when there are no panels) are grouped
@@ -139,17 +143,29 @@ report an element's ID may appear in several places when its speech
 interleaves with another balloon's; the JSON `elements` map always carries
 each element's complete line list.
 
-## Co-linear bubble warnings
+## Layout warnings — call them out to the author
 
 At the end of an extraction (and in the JSON `warnings` key) the tool lists
-layout spots where a human reader could guess the reading order wrong:
+layout spots where a human reader could guess the reading order wrong.
+**When this section is not empty, call the flags to the author** — for
+each one, name the page and balloon IDs, quote the two lines involved,
+and offer the concrete fix below. These are the spots where readers (and
+proofreaders working from the plain text) read the dialogue out of order.
 
 - **Different balloons nearly co-linear** — two balloons with bubbles whose
-  vertical centres are within the tolerance. Common in two-speaker
-  conversations where dialogue alternates between left and right (e.g.
-  "Thank you…" / "No problem." / "I know it's early." / "How can I
-  help?"). Fix: offset one bubble's Y position by a few points so the
-  intended order survives a pure top-to-bottom read.
+  vertical centres are within the tolerance: the order rests on
+  left-to-right alone. Common in two-speaker conversations where dialogue
+  alternates between left and right (e.g. "Thank you…" / "No problem." /
+  "I know it's early." / "How can I help?"). Fix: offset one bubble's Y
+  position by a few points so the intended order survives a pure
+  top-to-bottom read.
+- **Backslash diagonal** — within one panel, an earlier balloon reads
+  above and to the *right* of a later one, dropping more than it drifts
+  left: the flow runs steeply down-left, against the natural
+  left-to-right / top-to-bottom sweep. Fix: move the lower bubble to the
+  right (or the upper one to the left) so the flow runs down-right, or
+  separate them further vertically. Shallow row wraps and wide two-speaker
+  exchanges do not trip it.
 - **Staggered wide chain** — inside one flat/wide chain, two bubbles are
   staggered vertically by more than the tolerance but less than half their
   horizontal offset: the stagger risks a top-to-bottom misread of a

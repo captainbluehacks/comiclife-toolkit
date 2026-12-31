@@ -15,8 +15,10 @@ Subcommands
 Speech is read at bubble level: nearby balloons merge into conversations
 whose lines interleave in reading order (see --line-tolerance,
 --conversation-gap and --row-slope).  Where a page defines panels
-(cl:Panel), reading is scoped within each panel; use --no-panels to
-order the whole page by geometry alone.
+(cl:Panel), the panels read in Z order -- top-to-bottom, left-to-right
+within a row, each panel fully before the next -- and a conversation
+spanning panels is split so each panel keeps its part; use --no-panels
+to order the whole page by geometry alone.
 
 Standard library only; Python 3.8+.
 """
@@ -325,84 +327,30 @@ def _point_in_rect(pt, rect):
     return x <= pt[0] <= x + w and y <= pt[1] <= y + h
 
 
-def _rect_union(rects):
-    rects = list(rects)
-    x0 = min(r[0] for r in rects)
-    y0 = min(r[1] for r in rects)
-    x1 = max(r[0] + r[2] for r in rects)
-    y1 = max(r[1] + r[3] for r in rects)
-    return (x0, y0, x1 - x0, y1 - y0)
+def _panel_reading_rows(blocks, tol):
+    """Order reading blocks in comic Z order.
 
-
-def _panel_groups(panels):
-    """Group a page's panels into reading units.
-
-    Two panels are one unit when one frame's centre lies inside the
-    other's frame (an inset panel drawn over a wider panel, or twin
-    panels stacked on the same content); a group's frame is the union of
-    its panels.  Panels whose frames do not contain each other's centres
-    stay separate units even when they merely overlap.  Returns a list
-    of {"rect", "panels"} with panels in document order."""
-    n = len(panels)
-    parent = list(range(n))
-
-    def find(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    def centre(rect):
-        return (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0)
-
-    for i in range(n):
-        for j in range(i + 1, n):
-            if (_point_in_rect(centre(panels[i]["rect"]),
-                               panels[j]["rect"])
-                    or _point_in_rect(centre(panels[j]["rect"]),
-                                      panels[i]["rect"])):
-                ri, rj = find(i), find(j)
-                if ri != rj:
-                    parent[ri] = rj
-
-    groups = []
-    seen = set()
-    for i in range(n):
-        r = find(i)
-        if r in seen:
-            continue
-        seen.add(r)
-        members = [panels[i] for i in range(n) if find(i) == r]
-        groups.append({"rect": _rect_union(m["rect"] for m in members),
-                       "panels": members})
-    return groups
-
-
-def _block_label(gs):
-    """Report label for a reading block of panel groups: "panel N" or
-    "panels N, M" (1-based document order, ascending)."""
-    idxs = sorted({p["index"] for g in gs for p in g["panels"]})
-    if len(idxs) == 1:
-        return "panel %d" % idxs[0]
-    return "panels %s" % ", ".join(str(i) for i in idxs)
-
-
-def _row_major_blocks(blocks, tol, slope):
-    """Order reading blocks row-major: rows top-to-bottom, left-to-right
-    within a row, each block anchored on its union frame's top-left corner
-    (same row band as _row_major_sequences)."""
+    Rows run top-to-bottom: a block joins the current row while its
+    vertical span (panel frame, or bounding box for floating text)
+    overlaps the row's, with `tol` points of slack.  Blocks in one row
+    read left-to-right, so the eye travels across each row before moving
+    down to the next.  (Panel frames are large, so overlap is the right
+    row test for them; a fixed top-edge band would split a row whose
+    panels start a few points apart.)"""
     rows = []
     for b in sorted(blocks, key=lambda b: (b["y"], b["x"])):
         if rows:
             row = rows[-1]
-            dx = abs(b["x"] - row["x"])
-            if abs(b["y"] - row["y"]) <= tol + slope * dx:
+            if (b["y"] <= row["bottom"] + tol
+                    and b["y"] + b["h"] >= row["top"] - tol):
                 row["items"].append(b)
+                row["bottom"] = max(row["bottom"], b["y"] + b["h"])
                 continue
-        rows.append({"x": b["x"], "y": b["y"], "items": [b]})
+        rows.append({"top": b["y"], "bottom": b["y"] + b["h"],
+                     "items": [b]})
     out = []
     for row in rows:
-        row["items"].sort(key=lambda b: b["x"])
+        row["items"].sort(key=lambda b: (b["x"], b["y"]))
         out.extend(row["items"])
     return out
 
@@ -418,18 +366,20 @@ def _page_unit_sequences(els, line_tol, convo_gap, slope, panels=None):
 
     Without `panels`, all sequences (clusters and standalone text
     elements) are read row-major across the whole page.  With panels (see
-    _panels_of_page), reading is scoped to panels: each unit joins the
-    smallest panel group whose frame contains its centre (falling back to
-    the element's cl:panel ref), a conversation spanning several panels
-    merges those panels into one reading block, and blocks are read
-    row-major with the same row band.  A unit belonging to no panel is
-    floating and gets its own block.
+    _panels_of_page), every panel is its own reading block: each unit
+    joins the smallest panel whose frame contains its centre (falling
+    back to the element's cl:panel ref), a conversation spanning several
+    panels is split so each panel keeps the cluster's relative order for
+    its own units, and units outside every panel (floating) get their own
+    blocks.  Blocks read in Z order (see _panel_reading_rows) and panel
+    blocks are numbered in reading order ("panel 1", "panel 2", ...),
+    which is not necessarily the order the panels were drawn.
 
     `segments` is a list of (label, units) where units is the fully
     interleaved reading sequence of unit dicts ({"x", "y", "element",
-    "tspans"}); label is "panel N" / "panels N, M" for a panel block or
-    None for floating units and panel-less pages.  `elements` is the list
-    of text elements in first-appearance order across the segments."""
+    "tspans"}); label is "panel N" for a panel block or None for floating
+    units and panel-less pages.  `elements` is the list of text elements
+    in first-appearance order across the segments."""
     units = []
     for el in els:
         if local_tag(el) == "Balloon":
@@ -457,77 +407,60 @@ def _page_unit_sequences(els, line_tol, convo_gap, slope, panels=None):
         segments = [(None, _row_major_sequences(sequences, line_tol,
                                                 slope))]
     else:
-        groups = _panel_groups(panels)
-        gindex = {id(g): i for i, g in enumerate(groups)}
-        oids = {}
-        for i, g in enumerate(groups):
-            for p in g["panels"]:
-                if p["oid"] is not None:
-                    oids[p["oid"]] = i
+        pindex = {p["oid"]: i for i, p in enumerate(panels)
+                  if p["oid"] is not None}
 
-        def group_of(u):
+        def panel_of(u):
             best, best_area = None, None
-            for g in groups:
-                if _point_in_rect((u["x"], u["y"]), g["rect"]):
-                    area = g["rect"][2] * g["rect"][3]
+            for i, p in enumerate(panels):
+                if _point_in_rect((u["x"], u["y"]), p["rect"]):
+                    area = p["rect"][2] * p["rect"][3]
                     if best is None or area < best_area:
-                        best, best_area = g, area
+                        best, best_area = i, area
             if best is not None:
-                return gindex[id(best)]
-            oid = _element_panel_ref(u["element"])
-            if oid is not None and oid in oids:
-                return oids[oid]
-            return None
+                return best
+            return pindex.get(_element_panel_ref(u["element"]))
 
-        unit_group = {id(u): group_of(u) for u in units}
+        unit_panel = {id(u): panel_of(u) for u in units}
 
-        def touched(s):
-            out = []
+        # one block per panel (plus one per floating sequence); a
+        # cross-panel conversation is split, keeping its relative order
+        panel_seqs = {i: [] for i in range(len(panels))}
+        float_seqs = []
+        for s in sequences:
+            per = {}
             for u in s:
-                g = unit_group[id(u)]
-                if g is not None and g not in out:
-                    out.append(g)
-            return out
-
-        parent = list(range(len(groups)))
-
-        def find(i):
-            while parent[i] != i:
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            return i
-
-        seq_touch = [(s, touched(s)) for s in sequences]
-        # a conversation spanning several panel groups merges them into
-        # one reading block
-        for s, t in seq_touch:
-            for g in t[1:]:
-                ri, rj = find(t[0]), find(g)
-                if ri != rj:
-                    parent[ri] = rj
-
-        block_groups = {}
-        for i in range(len(groups)):
-            block_groups.setdefault(find(i), []).append(groups[i])
+                per.setdefault(unit_panel[id(u)], []).append(u)
+            for i, us in per.items():
+                if i is None:
+                    float_seqs.append(us)
+                else:
+                    panel_seqs[i].append(us)
 
         blocks = []
-        for root, gs in block_groups.items():
-            seqs = [s for s, t in seq_touch if t and find(t[0]) == root]
-            if not seqs:
-                continue
-            blocks.append({"x": min(g["rect"][0] for g in gs),
-                           "y": min(g["rect"][1] for g in gs),
-                           "seqs": seqs,
-                           "label": _block_label(gs)})
-        for s, t in seq_touch:
-            if not t:
-                blocks.append({"x": min(u["x"] for u in s),
-                               "y": min(u["y"] for u in s),
-                               "seqs": [s], "label": None})
+        for i, p in enumerate(panels):
+            if panel_seqs[i]:
+                r = p["rect"]
+                blocks.append({"x": r[0], "y": r[1], "w": r[2],
+                               "h": r[3], "panel": i, "seqs": panel_seqs[i]})
+        for us in float_seqs:
+            xs = [u["x"] for u in us]
+            ys = [u["y"] for u in us]
+            blocks.append({"x": min(xs), "y": min(ys),
+                           "w": max(xs) - min(xs),
+                           "h": max(ys) - min(ys), "panel": None,
+                           "seqs": [us]})
 
-        segments = [(b["label"],
-                     _row_major_sequences(b["seqs"], line_tol, slope))
-                    for b in _row_major_blocks(blocks, line_tol, slope)]
+        segments = []
+        npanel = 0
+        for b in _panel_reading_rows(blocks, line_tol):
+            label = None
+            if b["panel"] is not None:
+                npanel += 1
+                label = "panel %d" % npanel
+            segments.append((label,
+                             _row_major_sequences(b["seqs"], line_tol,
+                                                  slope)))
 
     elements = []
     seen = set()
@@ -568,12 +501,17 @@ def _bubble_centers(el):
     return [_center(el)]
 
 
-def co_linear_warnings(pageno, page_items, tol):
+def co_linear_warnings(pageno, page_items, tol, panels=None):
     """Layout warnings for a page's balloons -- spots where a human reader
     could guess the reading order wrong:
 
     - "co-linear": two different balloons with bubbles nearly on the same
       horizontal line (within `tol` points).
+    - "backslash": within one panel, an earlier balloon reads above and to
+      the right of a later one, dropping more than it drifts left (both
+      offsets beyond `tol`, dy > dx) -- the flow runs steeply down-left,
+      against the usual left-to-right / top-to-bottom pattern.  Shallow
+      row wraps and wide two-speaker exchanges do not trip it.
     - "chain-stagger": within one flat/wide speech chain, two bubbles are
       staggered vertically by more than `tol` but less than half their
       horizontal offset -- the stagger risks a top-to-bottom misread of a
@@ -581,7 +519,9 @@ def co_linear_warnings(pageno, page_items, tol):
     - "chain-collinear": within one tall speech chain, two bubbles are
       nearly on the same horizontal line -- risks a left-to-right misread of
       a top-to-bottom flow.
-    """
+
+    With `panels` (see _panels_of_page) the balloons are scoped to panels
+    for the backslash check; without, it runs across the whole page."""
     balloons = [it for it in page_items if it["kind"] == "B"]
     out = []
     for i in range(len(balloons)):
@@ -596,6 +536,39 @@ def co_linear_warnings(pageno, page_items, tol):
                 out.append({"page": pageno, "kind": "co-linear",
                             "a": balloons[i]["id"], "b": balloons[j]["id"],
                             "dy": round(best, 1)})
+
+    if panels:
+        def balloon_panel(it):
+            for p in panels:
+                if _point_in_rect(_center(it["element"]), p["rect"]):
+                    return p["index"]
+            return _element_panel_ref(it["element"])
+    else:
+        def balloon_panel(it):
+            return None
+
+    def balloon_anchor(it):
+        # the first-read bubble: the point the flow leaves the balloon
+        bubbles = _balloon_bubbles(it["element"])
+        if not bubbles:
+            return _center(it["element"])
+        us = [{"x": c[0], "y": c[1]} for c in map(_center, bubbles)]
+        first = _order_cluster(us, tol, LINE_SLOPE_TOL)[0]
+        return (first["x"], first["y"])
+
+    for i in range(len(balloons)):
+        pi = balloon_panel(balloons[i])
+        xi, yi = balloon_anchor(balloons[i])
+        for j in range(i + 1, len(balloons)):
+            if balloon_panel(balloons[j]) != pi:
+                continue
+            xj, yj = balloon_anchor(balloons[j])
+            dx = xi - xj
+            dy = yj - yi
+            if dx > tol and dy > tol and dy > dx:
+                out.append({"page": pageno, "kind": "backslash",
+                            "a": balloons[i]["id"], "b": balloons[j]["id"],
+                            "dx": round(dx, 1), "dy": round(dy, 1)})
     for it in balloons:
         bubbles = _balloon_bubbles(it["element"])
         if len(bubbles) < 2:
@@ -638,10 +611,11 @@ def collect_text(root, line_tol=DEFAULT_LINE_TOL,
     may appear in several units of one conversation.
 
     With use_panels (default), pages that define cl:Panel elements read
-    within each panel; with use_panels=False the whole page reads by
-    geometry alone.
+    panel by panel in Z order (see _panel_reading_rows); with
+    use_panels=False the whole page reads by geometry alone.
 
-    warnings: layout warnings per page (see co_linear_warnings).
+    warnings: layout warnings per page (see co_linear_warnings), including
+    co-linear pairs and backslash diagonals (both use `line_tol`).
     """
     items = []
     warnings = []
@@ -682,7 +656,8 @@ def collect_text(root, line_tol=DEFAULT_LINE_TOL,
                 it["tspans"].extend(u["tspans"])
                 units_seq.append((it, [tspan_text(t) for t in u["tspans"]],
                                   label))
-        warnings.extend(co_linear_warnings(pageno, page_items, line_tol))
+        warnings.extend(co_linear_warnings(pageno, page_items, line_tol,
+                                           panels or None))
     return items, warnings, units_seq
 
 
@@ -824,9 +799,12 @@ def cmd_extract(args):
                             for k in sorted(counts)),
                   n_lines))
     out.append("# IDs: P<page>-<K><n> (B=balloon, C=caption, L=lettering),")
-    out.append("# in reading order (top-to-bottom, left-to-right) per page,")
-    out.append("# read within each panel where the page defines panels")
-    out.append("# ('--- panel N ---' separators mark the panel blocks).")
+    out.append("# in reading order per page.  Where the page defines panels,")
+    out.append("# panels read in Z order (top-to-bottom, left-to-right")
+    out.append("# within a row), each panel fully before the next; the")
+    out.append("# '--- panel N ---' separators are numbered in reading")
+    out.append("# order.  Without panels the page reads left-to-right,")
+    out.append("# top-to-bottom.")
     out.append("# Speech conversations interleave: an element's lines may")
     out.append("# appear in several places (the JSON carries the full line")
     out.append("# list per element).")
@@ -861,7 +839,7 @@ def cmd_extract(args):
             last_key = key
 
     out.append("")
-    out.append("# Co-linear bubble warnings (tolerance %.1fpt):" % args.line_tolerance)
+    out.append("# Layout warnings (tolerance %.1fpt):" % args.line_tolerance)
     if warnings:
         for w in warnings:
             if w["kind"] == "co-linear":
@@ -869,6 +847,14 @@ def cmd_extract(args):
                            " the same line - consider offsetting one bubble's"
                            " Y slightly so the reading order is unambiguous"
                            % (w["page"], w["a"], w["b"], w["dy"]))
+            elif w["kind"] == "backslash":
+                out.append("#   P%d: %s vs %s (dx=%.1fpt, dy=%.1fpt): the"
+                           " first balloon reads above and to the right of"
+                           " the next - the flow runs down-left, against the"
+                           " usual left-to-right / top-to-bottom pattern;"
+                           " consider moving the lower bubble right (or the"
+                           " upper one left) so the order is obvious"
+                           % (w["page"], w["a"], w["b"], w["dx"], w["dy"]))
             elif w["kind"] == "chain-stagger":
                 out.append("#   P%d: %s (speech chain): two bubbles are"
                            " staggered %.1fpt vertically across a left-to-right"
@@ -1072,8 +1058,9 @@ def main(argv=None):
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--line-tolerance", type=float, default=DEFAULT_LINE_TOL,
                         metavar="PT",
-                        help="pt tolerance for one reading row and for the"
-                             " co-linear layout warnings (default %(default)s)")
+                        help="pt tolerance for one reading row, for the"
+                             " co-linear / backslash layout warnings, and"
+                             " for panel-row overlap (default %(default)s)")
     common.add_argument("--conversation-gap", type=float,
                         default=DEFAULT_CONVO_GAP, metavar="PT",
                         help="pt distance within which speech bubbles join"

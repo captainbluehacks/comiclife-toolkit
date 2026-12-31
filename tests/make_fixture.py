@@ -404,6 +404,10 @@ def main(argv):
     # Page 4: panel-scoped reading order.  Four panels (left/right, top/bottom)
     # plus one floating lettering outside all panels.
     #
+    # pr is declared BEFORE pl in document order on purpose: the report's
+    # panel labels follow *reading* order, so the left panel (pl) reads as
+    # "panel 1" and the right one (pr) as "panel 2".
+    #
     # Top row: the two panels are separate reading blocks.  "Panel L two." is
     # far enough below "Panel R one." (50pt > 10 + 0.13*240) that the two
     # panels' balloons do NOT form a cross-panel conversation -- so panel
@@ -412,14 +416,15 @@ def main(argv):
     # "Panel R one." first (it sits higher), so this page distinguishes the
     # two modes.
     #
-    # Bottom row: "Cross A." and "Cross B." are within the 350pt conversation
-    # gap on one row, so the exchange crosses panels and merges the bottom
-    # panels into one block; the exchange reads before the lower solos, and
-    # the floating lettering reads last of all.
+    # Bottom row: "Cross A." (left panel) and "Cross B." (right panel) are
+    # within the 350pt conversation gap on one row, so the exchange spans
+    # the two panels; the conversation is SPLIT, so each panel reads its own
+    # bubble before its lower solo, in the cluster's relative order.  The
+    # floating lettering reads last of all.
     pl, pr = oid(), oid()
     plm, prm = oid(), oid()
-    add(a4, panel_xml(pl, p4, style, 10, 10, 220, 150))
     add(a4, panel_xml(pr, p4, style, 250, 10, 220, 150))
+    add(a4, panel_xml(pl, p4, style, 10, 10, 220, 150))
     add(a4, panel_xml(plm, p4, style, 10, 180, 220, 120))
     add(a4, panel_xml(prm, p4, style, 250, 180, 220, 120))
     add(a4, balloon_xml(oid(), p4, style, 20, 20, 110, 40,
@@ -434,7 +439,9 @@ def main(argv):
                         ["Cross A."], oid, panel=plm))
     add(a4, balloon_xml(oid(), p4, style, 260, 190, 110, 40,
                         ["Cross B."], oid, panel=prm))
-    add(a4, balloon_xml(oid(), p4, style, 20, 240, 110, 40,
+    # "ML solo." sits below AND left of "Cross A." (dx=20pt, dy=50pt --
+    # steep down-left), so the pair earns a backslash layout warning.
+    add(a4, balloon_xml(oid(), p4, style, 0, 240, 110, 40,
                         ["ML solo."], oid, panel=plm))
     add(a4, balloon_xml(oid(), p4, style, 260, 240, 110, 40,
                         ["MR solo."], oid, panel=prm))
