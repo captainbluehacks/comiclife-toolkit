@@ -12,6 +12,7 @@ Usage:  python test_roundtrip.py
 Exits 0 on success, 1 on any failure.
 """
 
+import gzip
 import io
 import json
 import subprocess
@@ -146,8 +147,25 @@ def main():
         check(committed.is_file(),
               "committed fixture exists at tests/fixtures/sample.comiclife")
         if committed.is_file():
-            check(orig.read_bytes() == committed.read_bytes(),
-                  "fresh fixture is byte-identical to the committed fixture")
+            sys.path.insert(0, str(TOOL.parent))
+            import comiclife_text as ctl
+            def member_data(path):
+                _, mem = ctl.read_comiclife(str(path))
+                out = []
+                for info, data in mem:
+                    if info.name == ctl.INDEX_MEMBER:
+                        data = gzip.decompress(data)
+                    out.append((info.name, bytes(data) if data is not None else b""))
+                return out
+            # Compare member data (index decompressed) rather than raw bytes:
+            # the gzip of index.xml.gz is zlib-version dependent, so the
+            # compressed bytes differ across platforms even when the XML and
+            # every other member are identical.  This still catches any
+            # make_fixture drift in the XML or the non-text members.
+            check(member_data(orig) == member_data(committed),
+                  "fresh fixture matches the committed fixture (member data," 
+                  "index decompressed, so the check is zlib-version / platform"
+                  " independent)")
 
         # 2b. extract --json
         jpath = tdp / "out.json"

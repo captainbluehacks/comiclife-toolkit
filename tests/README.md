@@ -49,8 +49,9 @@ Requires Python 3.8+ (standard library only). Exits 0 on success, 1 on failure.
   non-gzip `index.xml.gz`.
 - Preservation of non-text member **metadata** (mode/uid/mtime/`pax_headers`),
   not just data.
-- A regression check that the committed `fixtures/sample.comiclife` is
-  byte-identical to a fresh generation.
+- A regression check that the committed `fixtures/sample.comiclife` matches a
+  fresh generation (member data compared with the index decompressed, so the
+  check is zlib-version / platform independent).
 
 ## Fixture
 
