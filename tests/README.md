@@ -16,8 +16,13 @@ Requires Python 3.8+ (standard library only). Exits 0 on success, 1 on failure.
 
 ## What it covers
 
-- Stable element IDs and reading order (top-to-bottom, then left-to-right).
-- Multi-run balloons and captions, plus a three-page document.
+- Stable element IDs and reading order: pages that define panels read in
+  Z order (top-to-bottom, left-to-right within a row, each panel fully
+  before the next), with speech chains and units within a panel ordered by
+  the slope band (`--row-slope`); `--no-panels` restores the whole-page
+  geometric read (rows top-to-bottom, left-to-right within a row).
+- Multi-run balloons and captions, plus a four-page document (page 4 carries
+  the panel-scoped reading-order test).
 - A multi-bubble speech chain stored in **reversed document order** (as Comic
   Life writes it): extracted left-to-right in reading order, and edited back
   with `apply` lines landing in the right bubbles.
@@ -29,6 +34,10 @@ Requires Python 3.8+ (standard library only). Exits 0 on success, 1 on failure.
   flagged (vertically separated ones are not); a staggered wide chain and a
   co-linear pair inside a tall chain each earn a within-chain hint (a flat
   chain earns none); `--line-tolerance` tightens the co-linear tests.
+- Panel-scoped reading order (page 4): panels declared in reversed document
+  order still read in Z order with reading-order labels; a cross-panel
+  conversation is split so each panel keeps its own bubbles; floating
+  lettering reads last; `--no-panels` restores the whole-page read.
 - A plain-string lettering (real CL3 stores lettering text as `pq:string`, not
   `pq:tspan`), which the tool treats as empty — and editing it to fill it.
 - Edits that replace lines, append lines, remove lines, and fill an empty element.
@@ -54,9 +63,11 @@ schema-faithful balloons, captions and lettering elements (real element
 structure, real attribute names, unique object IDs and object-refs pointing at
 the real page and style).
 
-`fixtures/sample.comiclife` is the committed result; it is a three-page
+`fixtures/sample.comiclife` is the committed result; it is a four-page
 document you can open directly in Comic Life to sanity-check the format
-(page 3 carries the reversed speech chain and the co-linear test pair).
+(page 3 carries the reversed speech chain and the co-linear test pair; page 4
+carries the panel-scoped reading-order test — panels declared in reversed
+document order, a cross-panel conversation split, and floating lettering).
 Regenerate it with:
 
 ```bash

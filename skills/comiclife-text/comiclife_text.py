@@ -327,6 +327,29 @@ def _point_in_rect(pt, rect):
     return x <= pt[0] <= x + w and y <= pt[1] <= y + h
 
 
+def _smallest_panel_for(pt, panels, ref_oid=None):
+    """Document-order index of the smallest panel frame containing `pt`,
+    falling back to the element's `cl:panel` reference (`ref_oid`); None
+    if no panel contains the point and there is no usable ref.  Shared by
+    the unit-level scoping in _page_unit_sequences and the backslash
+    warning in co_linear_warnings, so both pick the same panel for a
+    point."""
+    best, best_area = None, None
+    for i, p in enumerate(panels):
+        if _point_in_rect(pt, p["rect"]):
+            area = p["rect"][2] * p["rect"][3]
+            if best is None or area < best_area:
+                best, best_area = i, area
+    if best is not None:
+        return best
+    if ref_oid is None:
+        return None
+    for i, p in enumerate(panels):
+        if p["oid"] == ref_oid:
+            return i
+    return None
+
+
 def _panel_reading_rows(blocks, tol):
     """Order reading blocks in comic Z order.
 
@@ -407,19 +430,9 @@ def _page_unit_sequences(els, line_tol, convo_gap, slope, panels=None):
         segments = [(None, _row_major_sequences(sequences, line_tol,
                                                 slope))]
     else:
-        pindex = {p["oid"]: i for i, p in enumerate(panels)
-                  if p["oid"] is not None}
-
         def panel_of(u):
-            best, best_area = None, None
-            for i, p in enumerate(panels):
-                if _point_in_rect((u["x"], u["y"]), p["rect"]):
-                    area = p["rect"][2] * p["rect"][3]
-                    if best is None or area < best_area:
-                        best, best_area = i, area
-            if best is not None:
-                return best
-            return pindex.get(_element_panel_ref(u["element"]))
+            return _smallest_panel_for((u["x"], u["y"]), panels,
+                                       _element_panel_ref(u["element"]))
 
         unit_panel = {id(u): panel_of(u) for u in units}
 
@@ -501,7 +514,8 @@ def _bubble_centers(el):
     return [_center(el)]
 
 
-def co_linear_warnings(pageno, page_items, tol, panels=None):
+def co_linear_warnings(pageno, page_items, tol, panels=None,
+                       slope=LINE_SLOPE_TOL):
     """Layout warnings for a page's balloons -- spots where a human reader
     could guess the reading order wrong:
 
@@ -521,7 +535,9 @@ def co_linear_warnings(pageno, page_items, tol, panels=None):
       a top-to-bottom flow.
 
     With `panels` (see _panels_of_page) the balloons are scoped to panels
-    for the backslash check; without, it runs across the whole page."""
+    for the backslash check; without, it runs across the whole page.
+    `slope` is the row-slope band (from --row-slope) used to pick each
+    balloon's first-read bubble, the backslash anchor."""
     balloons = [it for it in page_items if it["kind"] == "B"]
     out = []
     for i in range(len(balloons)):
@@ -539,10 +555,8 @@ def co_linear_warnings(pageno, page_items, tol, panels=None):
 
     if panels:
         def balloon_panel(it):
-            for p in panels:
-                if _point_in_rect(_center(it["element"]), p["rect"]):
-                    return p["index"]
-            return _element_panel_ref(it["element"])
+            return _smallest_panel_for(_center(it["element"]), panels,
+                                       _element_panel_ref(it["element"]))
     else:
         def balloon_panel(it):
             return None
@@ -553,7 +567,7 @@ def co_linear_warnings(pageno, page_items, tol, panels=None):
         if not bubbles:
             return _center(it["element"])
         us = [{"x": c[0], "y": c[1]} for c in map(_center, bubbles)]
-        first = _order_cluster(us, tol, LINE_SLOPE_TOL)[0]
+        first = _order_cluster(us, tol, slope)[0]
         return (first["x"], first["y"])
 
     for i in range(len(balloons)):
@@ -657,7 +671,7 @@ def collect_text(root, line_tol=DEFAULT_LINE_TOL,
                 units_seq.append((it, [tspan_text(t) for t in u["tspans"]],
                                   label))
         warnings.extend(co_linear_warnings(pageno, page_items, line_tol,
-                                           panels or None))
+                                           panels or None, slope))
     return items, warnings, units_seq
 
 
@@ -863,10 +877,10 @@ def cmd_extract(args):
                            % (w["page"], w["id"], w["dy"]))
             else:
                 out.append("#   P%d: %s (speech chain): two bubbles are nearly"
-                           " on the same line within a top-to-bottom flow -"
-                           " separate their vertical positions so the reading"
-                           " order is unambiguous"
-                           % (w["page"], w["id"]))
+                           " on the same line within a top-to-bottom flow"
+                           " (dx=%.1fpt, dy=%.1fpt) - separate their vertical"
+                           " positions so the reading order is unambiguous"
+                           % (w["page"], w["id"], w["dx"], w["dy"]))
     else:
         out.append("#   none")
 
