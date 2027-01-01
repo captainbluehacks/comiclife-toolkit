@@ -12,6 +12,7 @@ Usage:  python test_roundtrip.py
 Exits 0 on success, 1 on any failure.
 """
 
+import gzip
 import io
 import json
 import subprocess
@@ -89,11 +90,56 @@ def main():
                        "Hello world.", "Second line.", "Chapter One.",
                        "Not if you are here.", "[fin]", "(empty)"]:
             check(needle in out, "extract shows %r" % needle)
-        check("# Pages:    2" in out, "extract reports 2 pages")
+        check("# Pages:    4" in out, "extract reports 4 pages")
         check("Hello world.\n    Second line." in out,
               "two-line balloon has two separate runs")
         check("The end.\n    [fin]" in out,
               "two-line caption has two separate runs")
+        check("P2-B2  [BALLOON]\n    Conv A one.\n"
+              "  P2-B3  [BALLOON]\n    Conv B one.\n"
+              "  P2-B2  [BALLOON]\n    Conv A two." in out,
+              "two-speaker conversation interleaves in reading order")
+
+        # 2a. page 4: panel-scoped reading order (the fixture page defines
+        #     four cl:Panel elements plus one floating lettering; pr is
+        #     declared before pl in document order, so the panel labels
+        #     must follow reading order, not document order)
+        p4 = out[out.index("=== Page 4 ==="):
+                 out.index("# Layout warnings")]
+        for n in ("1", "2", "3", "4"):
+            check("--- panel %s ---" % n in p4,
+                  "panel block labelled '--- panel %s ---'" % n)
+        check("--- panels" not in p4,
+              "every panel is its own block (no merged panel groups)")
+        check(out.index("--- panel 1 ---") < out.index("Panel L one."),
+              "panel 1 is the LEFT panel although pr is declared first")
+        check(out.index("Panel L two.") < out.index("Panel R one."),
+              "panel scoping reads the left panel fully before the right")
+        check("Panel L one.\n  P4-B2  [BALLOON]\n    Panel L two.\n"
+              "  --- panel 2 ---\n  P4-B3  [BALLOON]\n    Panel R one.\n"
+              "  P4-C1  [CAPTION]\n    Caption in R.\n"
+              "  --- panel 3 ---\n  P4-B4  [BALLOON]\n    Cross A.\n"
+              "  P4-B5  [BALLOON]\n    ML solo.\n"
+              "  --- panel 4 ---\n  P4-B6  [BALLOON]\n    Cross B.\n"
+              "  P4-B7  [BALLOON]\n    MR solo.\n"
+              "  P4-L1  [LETTERING]  (empty)" in p4,
+              "page 4 reads: panel 1 (pl, doc #2), panel 2 (pr, doc #1),"
+              " panel 3, panel 4, then the floating lettering")
+        check(out.index("Cross A.") < out.index("ML solo.")
+              < out.index("Cross B."),
+              "cross-panel conversation is split: each panel keeps its part"
+              " (in cluster order) before its own lower balloon")
+        check(out.index("P4-L1") > out.index("MR solo."),
+              "floating lettering (outside every panel) reads last")
+        code, out_np, err = run(["extract", str(orig), "--no-panels"])
+        check(code == 0, "extract --no-panels exits 0")
+        p4np = out_np[out_np.index("=== Page 4 ==="):
+                    out_np.index("# Layout warnings")]
+        check(out_np.index("Panel R one.") < out_np.index("Panel L two."),
+              "--no-panels: pure geometry reads the higher right-panel"
+              " bubble first")
+        check("--- panel" not in p4np,
+              "--no-panels: no panel separators are emitted")
         if "P1-C1" in out and "P1-B1" in out:
             check(out.index("P1-C1") < out.index("P1-B1"),
                   "page 1 reading order: top-left caption before top-right balloon")
@@ -101,8 +147,25 @@ def main():
         check(committed.is_file(),
               "committed fixture exists at tests/fixtures/sample.comiclife")
         if committed.is_file():
-            check(orig.read_bytes() == committed.read_bytes(),
-                  "fresh fixture is byte-identical to the committed fixture")
+            sys.path.insert(0, str(TOOL.parent))
+            import comiclife_text as ctl
+            def member_data(path):
+                _, mem = ctl.read_comiclife(str(path))
+                out = []
+                for info, data in mem:
+                    if info.name == ctl.INDEX_MEMBER:
+                        data = gzip.decompress(data)
+                    out.append((info.name, bytes(data) if data is not None else b""))
+                return out
+            # Compare member data (index decompressed) rather than raw bytes:
+            # the gzip of index.xml.gz is zlib-version dependent, so the
+            # compressed bytes differ across platforms even when the XML and
+            # every other member are identical.  This still catches any
+            # make_fixture drift in the XML or the non-text members.
+            check(member_data(orig) == member_data(committed),
+                  "fresh fixture matches the committed fixture (member data," 
+                  "index decompressed, so the check is zlib-version / platform"
+                  " independent)")
 
         # 2b. extract --json
         jpath = tdp / "out.json"
@@ -110,13 +173,55 @@ def main():
         check(code == 0, "extract --json exits 0")
         if jpath.is_file():
             payload = json.loads(jpath.read_text(encoding="utf-8"))
-            check(payload.get("pages") == 2, "json reports 2 pages")
+            check(payload.get("pages") == 4, "json reports 4 pages")
             check(payload.get("elements", {}).get("P1-B1")
                   == ["Hello world.", "Second line."],
                   "json P1-B1 carries both runs")
             check(payload.get("elements", {}).get("P2-C1")
                   == ["The end.", "[fin]"],
                   "json P2-C1 carries both runs")
+            check(payload.get("elements", {}).get("P2-B2")
+                  == ["Conv A one.", "Conv A two."],
+                  "json P2-B2 carries both runs in reading order")
+            check(payload.get("elements", {}).get("P2-B3")
+                  == ["Conv B one."],
+                  "json P2-B3 carries its run")
+
+        # 2d. multi-bubble speech chain: emitted in reading order (the
+        #     fixture stores it in reversed document order, tail bubble first)
+        check("P3-B1" in out, "extract shows the speech chain P3-B1")
+        p3 = out[out.index("=== Page 3 ==="):]
+        check("Alpha line.\n    Beta line.\n    Gamma line." in p3,
+              "speech chain emitted left-to-right, not in document order")
+        check("First thought.\n    Second thought." in p3,
+              "wide chain staggered 20pt (beyond the 10pt tolerance, within"
+              " the slope band) still reads left-to-right")
+        check("First step.\n    Second step.\n    Third step." in p3,
+              "tall chain with stagger beyond the slope band reads"
+              " top-to-bottom")
+        check("Layout warnings" in out,
+              "extract ends with a layout warning section")
+        warn = out[out.index("# Layout warnings"):]
+        check("P3-B2 vs P3-B3" in warn, "near co-linear pair (dy=4pt) flagged")
+        check("P4-B4 vs P4-B5" in warn and "down-left" in warn,
+              "steep down-left flow in one panel earns a backslash warning")
+        check("P3-B3 vs P3-B4" not in warn,
+              "shallow row wrap (large dx, small dy) is not flagged")
+        check("P3-B4" not in warn,
+              "vertically separated balloon is not flagged")
+        check("P3-B5 (speech chain)" in warn,
+              "staggered wide chain earns a chain-stagger hint")
+        check("P3-B6 (speech chain)" in warn,
+              "nearly co-linear pair in a tall chain earns a hint")
+        check("P3-B1 (speech chain)" not in warn,
+              "flat chain earns no chain hint")
+        check("\"warnings\"" in jpath.read_text(encoding="utf-8"),
+              "json carries the warnings list")
+        code, out2, err = run(["extract", str(orig), "--line-tolerance", "1"])
+        check(code == 0, "extract --line-tolerance exits 0")
+        warn2 = out2[out2.index("# Layout warnings"):]
+        check("P3-B2 vs P3-B3" not in warn2,
+              "tighter tolerance (1pt) suppresses the dy=4pt warning")
 
         # 2c. malformed inputs give clean errors (no traceback)
         bad = tdp / "bad.comiclife"
@@ -151,6 +256,38 @@ def main():
         check(code == 0, "apply exits 0")
         check("verification OK" in err, "apply self-verification passed")
         check(edited.is_file(), "edited file written")
+
+        # 3b. apply to a speech chain maps edit lines in reading order
+        ce_path = tdp / "chain_edits.json"
+        ce_path.write_text(json.dumps(
+            [{"id": "P3-B1", "lines": ["alpha!", "beta!", "gamma!"]}]),
+            encoding="utf-8")
+        edited3 = tdp / "edited3.comiclife"
+        code, out, err = run(["apply", str(orig), str(ce_path),
+                              "-o", str(edited3)])
+        check(code == 0 and "verification OK" in err,
+              "apply to a speech chain exits 0 and verifies")
+        code, out, err = run(["extract", str(edited3)])
+        p3e = out[out.index("=== Page 3 ==="):out.index(
+            "# Layout warnings")]
+        check("alpha!\n    beta!\n    gamma!" in p3e,
+              "chain edit: line 1 landed in the leftmost bubble")
+
+        # 3c. apply to a conversation cluster: lines map to the right
+        #     bubbles of each balloon despite the interleaved reading order
+        conv_path = tdp / "conv_edits.json"
+        conv_path.write_text(json.dumps(
+            [{"id": "P2-B2", "lines": ["conv A one!", "conv A two!"]}]),
+            encoding="utf-8")
+        edited4 = tdp / "edited4.comiclife"
+        code, out, err = run(["apply", str(orig), str(conv_path),
+                              "-o", str(edited4)])
+        check(code == 0 and "verification OK" in err,
+              "apply to a conversation cluster exits 0 and verifies")
+        code, out, err = run(["extract", str(edited4)])
+        check("conv A one!\n  P2-B3  [BALLOON]\n    Conv B one.\n"
+              "  P2-B2  [BALLOON]\n    conv A two!" in out,
+              "conversation edit: lines mapped to the right bubbles")
 
         # 4. extract the edited file -> expect the new text
         code, out, err = run(["extract", str(edited)])
@@ -204,7 +341,13 @@ def main():
                 code = ctl.cmd_apply(
                     type("A", (), {"file": str(orig),
                                    "edits": str(edits_path),
-                                   "o": str(edited2)})())
+                                   "o": str(edited2),
+                                   "line_tolerance":
+                                   ctl.DEFAULT_LINE_TOL,
+                                   "conversation_gap":
+                                   ctl.DEFAULT_CONVO_GAP,
+                                   "row_slope": ctl.LINE_SLOPE_TOL,
+                                   "no_panels": True})())
         finally:
             ctl.read_comiclife = real_read
         errout = errbuf.getvalue()

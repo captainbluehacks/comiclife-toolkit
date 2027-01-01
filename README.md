@@ -8,7 +8,7 @@ An LLM toolkit for working with plasq **Comic Life** documents. It round-trips t
 
 A `.comiclife` file is an 8-byte header plus a tar archive; the document model lives in a gzip-compressed `index.xml.gz`, and text sits in `pq:tspan` runs (one run per line). The toolkit:
 
-- **`extract`** — dumps every balloon, caption and lettering run as labelled, stably-ID'd text (and optional JSON).
+- **`extract`** — dumps every balloon, caption and lettering run as labelled, stably-ID'd text (and optional JSON). Multi-bubble speech chains are emitted in comic reading order, and layout spots that could confuse a reader's reading order (near co-linear bubbles, steep down-left diagonals, staggered or co-linear pairs inside chains) are flagged as warnings. On pages that define panels (`cl:Panel`) the panels read in **Z order** — top-to-bottom, left-to-right within a row, each panel fully before the next, with cross-panel conversations split — and `--no-panels` restores the whole-page geometric read; speech chains and units within a panel use a slope band (`--row-slope`). See [skills/comiclife-text/SKILL.md](skills/comiclife-text/SKILL.md) for the full reading-order rules. `--line-tolerance` PT (default 10) and `--row-slope` S (default 0.13) tune the tests.
 - **`apply`** — applies a JSON edit list, repacks the file, and verifies the result (identical member order, every other member byte-identical, every edit confirmed).
 - **`diff`** — shows a unified text diff between two versions.
 
@@ -65,7 +65,7 @@ comiclife-toolkit/
 │   ├── README.md
 │   └── fixtures/
 │       ├── template.comiclife    # real blank CL3 scaffold the fixture is built on
-│       └── sample.comiclife      # generated: a valid two-page file that opens in Comic Life
+│       └── sample.comiclife      # generated: a valid four-page file that opens in Comic Life
 └── skills/
     └── comiclife-text/
         ├── SKILL.md
